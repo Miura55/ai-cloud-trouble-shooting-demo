@@ -37,7 +37,7 @@ to change, such as where a setting is locked, are still named by path.
 - **MCP servers (optional)**: Codex reads MCP server definitions from `[mcp_servers.<name>]` tables in `config.toml` (project `.codex/config.toml` or `~/.codex/config.toml`). The shipped config declares none — add the servers you need there. Credentials flow through your environment; a server you have no credentials for is simply unavailable and never blocks a workflow.
 - **Locking**: Audit log file locking is handled portably using mkdir-based locking in the system temp directory (no external dependencies).
 - **Hook permissions**: Framework hooks run through the self-contained `aidlc` binary. No separate script runtime or executable bits are required.
-- **Permissions**: the `aidlc` agent pre-approves only the native `aidlc engine` command prefix and its listed read-only tools; everything else prompts.
+- **Permissions**: `.codex/rules/default.rules` (Starlark prefix rules) pre-allows AI-DLC's workflow commands as it runs them, so Codex runs them without asking, outside its sandbox: `aidlc engine ...` and `git worktree`/`commit`/`add`. Everything else runs inside the `workspace-write` sandbox, so a command that writes `.git` or `.codex/` (a `config` change, for one) needs your approval to run outside it.
 - **Personal overrides**: Put machine-specific defaults (model, AWS profile/region, environment variables) in `~/.codex/config.toml` to avoid changing the shared project config. For keys supported at both levels, project-scoped settings take precedence over user-level settings, as documented in the [Codex configuration reference](https://developers.openai.com/codex/config-reference/). `developer_instructions` is single-valued: the trusted project's `.codex/config.toml` value overrides a user-level one, so do not define it in `~/.codex/config.toml` for AI-DLC projects.
 
 ## AI-DLC Structure
@@ -88,7 +88,7 @@ This is the same AI-DLC core that ships to every harness, rendered onto Codex CL
 - **Session lifecycle**: Codex has no SessionEnd event (an unclosed session is reconciled as an inferred `SESSION_ENDED` at the next start); after compaction, Codex emits SessionStart with `source=compact`, which re-injects the workflow mission before the first post-compaction continuation (the reason Codex >= 0.145.0 is required).
 - **The AIDLC method** (the layered practice files `org.md`, `team.md`, `project.md`, and the per-phase `phases/<phase>.md`) lives once at the workspace root under `aidlc/spaces/<active-space>/memory/`, the single hand-editable source of truth, identical on every harness, NOT a per-harness copy. Codex has no ambient include for it: the engine reads the active space's files and hands each step its rules, and Codex auto-merges the root `AGENTS.md`. Edit the method there, never under `.codex/`. (`.codex/rules/default.rules` remains Codex's native Starlark permission-rules file, distinct from the AIDLC method, and the two must not collide.)
 
-The Codex-specific guide (prerequisites, trust pre-seed, provider config, the git-repo requirement) is `docs/guide/harnesses/codex-cli.md`.
+The Codex-specific guide (prerequisites, trust pre-seed, provider config, the git-repo requirement) is https://awslabs.github.io/aidlc-workflows/guide/harnesses/codex-cli/.
 '''
 
 # Model/provider: intentionally omitted. The project inherits the provider,

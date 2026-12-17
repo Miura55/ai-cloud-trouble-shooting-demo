@@ -2,16 +2,18 @@
 // that asks it, and each turn of the person's carries the ids of the questions
 // open where they replied and what the stage's questions file said then. The
 // ids are the one space mintQuestionId keeps, so a stored question's id is its
-// question's id. Nothing reads these records to decide anything yet; the proof
-// that ties an answer to its question will live here too. The lib never imports
+// question's id. Which chats were shown a question as it stands (shownHere)
+// decides whether a reply there can answer it yet; the proof that ties an
+// answer to its question will live here too. The lib never imports
 // this module (a load-time cycle): callers import it directly, and the audit
 // writer reaches the ledger by a lazy require.
 import { createHash } from "node:crypto";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, unlinkSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
 import {
   auditBlockField,
   auditFilePath,
+  ownShardRows,
   planApprovalRuntimeFile,
   readActiveDirectiveMarker,
   readAuditShardEvents,
@@ -47,11 +49,16 @@ export const QUESTION_SHOWN = "QUESTION_SHOWN";
 // has the agent ask for.
 
 // The engine's own asks other than the code plan question: one is the open
-// step at a time, so a newer one, or another step, takes its place.
+// step at a time, so a newer one, or another step, takes its place. The last
+// row is teams building their Units as work of their own, and the one offer to
+// write repos.json.
 export const ENGINE_ASK_TYPES: ReadonlySet<string> = new Set([
   "scope-confirm", "compose-offer", "intent-pick", "unit-paused", "new-work-routing", "project-type",
-  "construction-staffing", "repo-scope", "units-repos", "guard-recovery", "unit-claim",
-  "legacy-plan-approval-recovery",
+  "construction-staffing", "repo-scope", "units-repos", "unit-plan-change", "guard-recovery", "unit-claim",
+  "legacy-plan-approval-recovery", "team-handover",
+  "repos-manifest", "unit-take", "unit-push", "unit-amend", "unit-signoff",
+  "unit-turned-down", "unit-propose", "unit-move-onto", "unit-main-moved", "unit-to-fork", "unit-clone", "lead-plan-change",
+  "intent-delete",
 ]);
 
 // The questions a stage asks of its own (logged by the agent); they stay listed
@@ -76,6 +83,9 @@ export function questionShows(parts: ReadonlyArray<string | null | undefined>): 
  * section by its heading), over the entry as the person sees it with every
  * `[Answer]:` line blanked: an answer written in, by them or the agent, and a
  * clone's Windows line endings change nothing; an edit to the question does.
+ * The claim-sources check compares this output with what the record holds for
+ * the reply that accepted Intent Capture's assumptions, so a change to what it
+ * digests makes every accepted list read as changed.
  */
 export function questionEntryDigests(content: string): Record<string, string> {
   const lines = visibleMarkdownLines(content, { preserveIndentedCode: true });
@@ -147,33 +157,79 @@ export interface RecordedQuestion {
   stage: string | null;
   unit: string | null;
   shows: string | null;
-  chats: Set<string>;
+  /** The chats shown it since it last changed what it shows ("" for a command that named no chat). */
+  currentIn: Set<string>;
   /** The questions file it was asked from, when it was asked from one. */
   questionsFile: string | null;
 }
 
-/** The question with this id on the record, with every chat it was asked or shown in. */
+/** The question with this id on the record, with the chats shown it as it stands. */
 export function recordedQuestion(projectDir: string, id: string): RecordedQuestion | null {
-  let found: RecordedQuestion | null = null;
-  for (const row of readAuditShardEvents(projectDir)) {
-    if (auditBlockField(row.block, QUESTION_ID_FIELD) !== id) continue;
-    const chat = auditBlockField(row.block, QUESTION_CHAT_FIELD);
-    if (found === null && ASKING_ROWS.has(row.event)) {
-      found = {
-        id,
-        type: auditBlockField(row.block, QUESTION_TYPE_FIELD) ?? "",
-        stage: auditBlockField(row.block, "Stage"),
-        unit: auditBlockField(row.block, "Unit"),
-        shows: auditBlockField(row.block, QUESTION_SHOWS_FIELD),
-        chats: new Set(),
-        questionsFile: auditBlockField(row.block, "Questions File"),
-      };
+  // Its asking and showing rows (a reply row carries its id too), in time
+  // order: shards are read clone by clone, and another clone's showing can
+  // sort before the row that asked it.
+  const rows = readAuditShardEvents(projectDir)
+    .filter((row) => (ASKING_ROWS.has(row.event) || row.event === QUESTION_SHOWN) &&
+      auditBlockField(row.block, QUESTION_ID_FIELD) === id)
+    .sort((a, b) => a.timestamp.localeCompare(b.timestamp));
+  const asked = rows.find((row) => ASKING_ROWS.has(row.event));
+  if (asked === undefined) return null;
+  const found: RecordedQuestion = {
+    id,
+    type: auditBlockField(asked.block, QUESTION_TYPE_FIELD) ?? "",
+    stage: auditBlockField(asked.block, "Stage"),
+    unit: auditBlockField(asked.block, "Unit"),
+    shows: null,
+    currentIn: new Set(),
+    questionsFile: auditBlockField(asked.block, "Questions File"),
+  };
+  for (const row of rows) {
+    const shows = auditBlockField(row.block, QUESTION_SHOWS_FIELD);
+    if (shows !== null && shows !== found.shows) {
+      found.currentIn.clear();
+      found.shows = shows;
     }
-    if (found === null) continue;
-    if (chat !== null) found.chats.add(chat);
-    found.shows = auditBlockField(row.block, QUESTION_SHOWS_FIELD) ?? found.shows;
+    found.currentIn.add(auditBlockField(row.block, QUESTION_CHAT_FIELD) ?? "");
   }
   return found;
+}
+
+/**
+ * Whether this chat was shown the question as it stands: one of its asking or
+ * showing rows names this chat (no chat, for a command that names none) since
+ * it last changed what it shows. Null when no row asks it or the record cannot
+ * be read. shownAgainFields writes a row whenever this is false (and when what
+ * it shows changed), so a chat shown it once reads true until it changes.
+ */
+export function shownHere(projectDir: string, id: string, chat: string | null): boolean | null {
+  try {
+    return recordedQuestion(projectDir, id)?.currentIn.has(chat ?? "") ?? null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Whether the question with this id was asked or shown only in other chats of
+ * this clone: this chat is named and never saw it, and a chat on this clone's
+ * own audit shard did. A teammate's chat in a shared record is not one of this
+ * clone's, and a command that names no chat is never told it.
+ */
+export function shownOnlyInOtherChats(projectDir: string, id: string, chat: string | null): boolean {
+  if (!chat) return false;
+  try {
+    const { mine, others } = ownShardRows(projectDir);
+    const chatsOf = (rows: typeof mine): string[] => rows.flatMap((row) => {
+      if (!ASKING_ROWS.has(row.event) && row.event !== QUESTION_SHOWN) return [];
+      if (auditBlockField(row.block, QUESTION_ID_FIELD) !== id) return [];
+      const shownIn = auditBlockField(row.block, QUESTION_CHAT_FIELD);
+      return shownIn ? [shownIn] : [];
+    });
+    const here = chatsOf(mine);
+    return here.length > 0 && ![...here, ...chatsOf(others)].includes(chat);
+  } catch {
+    return false;
+  }
 }
 
 /**
@@ -227,13 +283,39 @@ export function openSlotQuestionId(projectDir: string, slot: { type: string; sta
   return null;
 }
 
+/**
+ * Whether a row since `since` answers the engine question of `type`, by the
+ * ledger's own closing rule (answered): a message sent after it no longer
+ * replies to that question. False when nothing answers it, or on a read error.
+ */
+export function engineAskAnsweredSince(projectDir: string, type: string, since: string): boolean {
+  try {
+    const entry: LedgerEntry = { id: "", type, stage: null, unit: null, askedAt: since, shownIn: {} };
+    return readAuditShardEvents(projectDir).some((row) =>
+      row.timestamp >= since && answered(row.event, blockFields(row.block))?.(entry) === true);
+  } catch {
+    return false;
+  }
+}
+
 function blockFields(block: string): Record<string, string> {
   const fields: Record<string, string> = {};
-  for (const name of ["Stage", "Unit", "Checkpoint"]) {
+  for (const name of ["Stage", "Unit", "Checkpoint", QUESTION_TYPE_FIELD]) {
     const value = auditBlockField(block, name);
     if (value !== null) fields[name] = value;
   }
   return fields;
+}
+
+/**
+ * The open gate's own question: the stage's latest gate row (the Unit's, at a
+ * team Unit gate). The gate shown again records this id, and a reply to the gate
+ * is read against it.
+ */
+export function gateQuestion(
+  projectDir: string, stage: string, unit: string | null,
+): { id: string; shows: string | null } | null {
+  return latestAskedQuestion(projectDir, { event: "STAGE_AWAITING_APPROVAL", type: "gate", stage, unit });
 }
 
 /** The latest asking row of this type for a stage and Unit, with its id. */
@@ -258,10 +340,11 @@ export function latestAskedQuestion(
 }
 
 /**
- * The fields of a QUESTION_SHOWN row when the question is shown in a chat it
- * was neither asked nor shown in, or shows something else than it last did
- * (its plans edited while it waits), with what it shows now; null when that
- * chat already saw it as it is, or no chat can be named.
+ * The fields of a QUESTION_SHOWN row when the question is shown in a chat that
+ * was not shown it as it stands (shownHere: a new chat, one that saw it before
+ * its plans were edited, or a command that names no chat after a chat was
+ * named), or it shows something else than it last did, with what it shows
+ * now; null when that chat already saw it as it is.
  */
 export function shownAgainFields(
   projectDir: string,
@@ -272,7 +355,7 @@ export function shownAgainFields(
   const question = recordedQuestion(projectDir, id);
   if (question === null) return null;
   const changed = shows !== undefined && shows !== null && shows !== question.shows;
-  if (!changed && (!chat || question.chats.has(chat))) return null;
+  if (!changed && question.currentIn.has(chat ?? "")) return null;
   const now = shows ?? question.shows;
   return {
     [QUESTION_ID_FIELD]: id,
@@ -335,6 +418,18 @@ function ledgerPath(projectDir: string, auditPath: string): string {
 // question was asked or shown again from, from the project: its own file, no lock.
 function questionsFilePath(projectDir: string, auditPath = auditFilePath(projectDir)): string {
   return recordFile(projectDir, auditPath, "stage-questions");
+}
+
+// The two question files kept for one record, which only that record reads. A
+// deleted record's go with it, so new work given its folder name starts clean.
+export function forgetRecordQuestions(projectDir: string, auditPath: string): void {
+  for (const path of [ledgerPath(projectDir, auditPath), questionsFilePath(projectDir, auditPath)]) {
+    try {
+      unlinkSync(path);
+    } catch {
+      // Not there: nothing kept for it.
+    }
+  }
 }
 
 function writeQuestionsFile(projectDir: string, path: string, file: string): void {
@@ -416,6 +511,10 @@ function answered(event: string, fields: Record<string, string>): ((entry: Ledge
     case "SUMMARY_CONFIRMATION_RECORDED":
       return typed(["summary-confirmation"]);
     case "QUESTION_ANSWERED": {
+      // The engine's own question, answered by the command it handed out (a
+      // sign-off, an answer to a team's proposed change): the row names its type.
+      const asked = fields[QUESTION_TYPE_FIELD];
+      if (checkpoint === undefined && asked !== undefined && ENGINE_ASK_TYPES.has(asked)) return (entry) => entry.type === asked;
       const type = checkpoint === undefined ? undefined : CHECKPOINT_TYPES[checkpoint];
       return type === undefined ? null : typed([type]);
     }

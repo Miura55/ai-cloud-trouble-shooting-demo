@@ -39,7 +39,7 @@ stage that does not apply reports
 
 ## Asking good questions
 
-- Ordinary questions go in markdown files using `[Answer]:` tags with A-E + X
+- Ordinary questions go in markdown files using `[Answer]:` tags with A-C + X
   (Other); the consolidated-summary checkpoint is the unlettered exception
   options — the file is always the source of truth. Use a structured question for
   1-3 simple options where the structured UI is clearer (rendering per the harness question-rendering annex).
@@ -61,7 +61,7 @@ Write and edit files yourself with your file tools, never through the shell (no 
 ## Keeping the diary (memory.md)
 
 Only when `directive.protocol_modules` lists `learnings` and `directive.single !== true`, keep an observation diary at the `memory_path` the `run-stage`
-directive carries (`<record>/<phase>/<stage>/memory.md`). Otherwise keep no diary and run no learnings ritual. When enabled:
+directive carries (`<record>/<phase>/<stage>/memory.md`, or at a per-Unit stage the Unit's own `<record>/construction/<unit>/<stage>/memory.md`). Otherwise keep no diary and run no learnings ritual. When enabled:
 
 1. The engine creates `memory.md` from
    `.codex/knowledge/aidlc-shared/memory-template.md` when it emits the

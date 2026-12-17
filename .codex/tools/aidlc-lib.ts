@@ -1,8 +1,36 @@
 import { DEFAULT_SUBPROCESS_TIMEOUT_MS } from "./aidlc-runtime-budget.ts";
 import { lockFolderHeldGiveUpMs, lockFolderHeldLine } from "./aidlc-lock-line.ts";
-import { reviewManifestForms } from "./aidlc-review-manifest.ts";
+import { committedTextBytes, committedTextParts, reviewManifestForms } from "./aidlc-review-manifest.ts";
+export { committedTextBytes } from "./aidlc-review-manifest.ts";
 import { withoutLearnedDate } from "./aidlc-learned-date.ts";
 import { claimedCheckoutReopens } from "./aidlc-unit-landing.ts";
+import {
+  cachedClaimFanoutActive,
+  claimBlobAt,
+  claimBranchRef,
+  claimHere,
+  claimPrefixOf,
+  CLAIM_REF_FOLDERS,
+  claimRegistryCachePath,
+  claimRegistryGit,
+  claimsOnRemote,
+  ownRemoteAmong,
+  readClaimAt,
+  readUnitClaimRegistryCache,
+  saidPlans,
+  type UnitClaimRegistryCache,
+  unitsHeldHere,
+} from "./aidlc-unit-holders.ts";
+export {
+  CLAIM_REGISTRY_CACHE_FILE,
+  cachedClaimFanoutActive,
+  claimRegistryCachePath,
+  readUnitClaimRegistryCache,
+  type CachedUnitClaim,
+  type UnitClaimRegistryCache,
+  unitsHeldHere,
+  unitsWalkedWithoutClaim,
+} from "./aidlc-unit-holders.ts";
 import { KIRO_SESSION_DIR_RE, kiroChatRecordPaths } from "./aidlc-kiro-chat-record.ts";
 import { spawnSync } from "node:child_process";
 import { createHash, createHmac, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
@@ -13,6 +41,8 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { TextDecoder } from "node:util";
 import { inflateSync } from "node:zlib";
 import {
+  bunLaunchFlags,
+  bunLaunchOptionWords,
   aidlcDispatcherInvocation,
   aidlcInvocation,
   aidlcToolInvocation,
@@ -20,6 +50,8 @@ import {
   type DirectiveLimit,
   directiveLimitFor,
   discoverProjectHarnesses,
+  harnessIsAGuess,
+  inHostShell,
   isCompiledExecutable,
   type KiroLayout,
   kiroTreeLayout,
@@ -30,9 +62,44 @@ import {
   SPACE_NAME_REGEX,
   repoNameProblem,
   repoNameRefusal,
+  normalizeDriveLetter,
+  inertPath,
+  singleOrSyncUploadLinked,
+  singleOrSyncUploadLinkedArtifact,
+  typedHarnessName,
+  WORKSPACE_ENGINE_DIR,
+  workspaceEngineFile,
+  workspaceEnginePath,
+  withoutBunLaunchOptions,
 } from "./aidlc-runtime-paths.ts";
-export { entrySkillInvocation, repoNameProblem, repoNameRefusal, SPACE_NAME_REGEX } from "./aidlc-runtime-paths.ts";
-import { NEXT_VALUELESS_FLAGS, nextFlagTakesFollowing, unitCommandArgv } from "./aidlc-command.ts";
+export {
+  ensureWorkspaceEngineFolder,
+  entrySkillInvocation,
+  inertPath,
+  normalizeDriveLetter,
+  REQUEST_TEXT_DIR,
+  REQUEST_TEXT_DIRS,
+  repoNameProblem,
+  repoNameRefusal,
+  SPACE_NAME_REGEX,
+  WORKSPACE_ENGINE_DIR,
+  workspaceEngineFile,
+  workspaceEnginePath,
+} from "./aidlc-runtime-paths.ts";
+import { humanTurnMintAllowed, personGitNameField } from "./aidlc-git-name.ts";
+export { humanTurnMintAllowed } from "./aidlc-git-name.ts";
+import { gitCommonDirOf, hasRealGitEntry, isWindowsDeviceName, submoduleLeavesProjectRepo } from "./aidlc-git.ts";
+export { hasRealGitEntry } from "./aidlc-git.ts";
+import {
+  INTENT_VERBS,
+  type IntentLifecycleVerb,
+  isIntentLifecycleVerb,
+  NEXT_VALUELESS_FLAGS,
+  nextFlagTakesFollowing,
+  unitCommandArgv,
+} from "./aidlc-command.ts";
+export { INTENT_VERBS, type IntentLifecycleVerb } from "./aidlc-command.ts";
+import { pluginCommandOnLine, projectPluginCommands } from "./aidlc-plugin-commands.ts";
 import {
   type EngineInvocation,
   GUARD_REMEDY_WORDING,
@@ -44,6 +111,7 @@ import {
   type GuardRemedyWording,
   type GuardRemedyWordingContext,
   isGuardRecoveryOperation,
+  constructionPolicyRecovery,
   renderEngineInvocation,
   renderGuardOperation,
 } from "./aidlc-guard-operation.ts";
@@ -85,14 +153,17 @@ import {
   formatReceivedReply,
   isNonAnswer,
   offeredProtectedChoices,
+  optionsList,
   pickerOffersChoices,
   type ProtectedChoice,
   protectedChoiceDigests,
   stripRecommendedDecorator,
+  typedWordGap,
 } from "./aidlc-reply-reader.ts";
 export {
   formatReceivedReply,
   isNonAnswer,
+  optionsList,
   stripRecommendedDecorator,
 } from "./aidlc-reply-reader.ts";
 import {
@@ -114,14 +185,22 @@ export {
 import {
   ACTIVE_DIRECTIVE_MARKER,
   ACTIVE_INTENT_POINTER,
+  activeIntent,
   activeIntentUuid,
+  addPendingPersonLines,
   applicableTeamUnitScopeStamp,
   attemptEventDefinitelyBefore,
   AUDIT_SHARD_FILE_RE,
   auditBlockField,
+  DECISION_PAIRING_EVENTS,
+  decisionAnsweredBy,
+  gateStagesFromBlock,
+  gateStagesReopened,
+  jumpDirection,
   auditFilePath,
   type AuditMark,
   auditShardBlocks,
+  auditShardTurnBlocks,
   type AuditShardEvent,
   auditShardName,
   auditShards,
@@ -131,6 +210,7 @@ import {
   canonicalPathKey,
   chatAwaitsFirstStep,
   type CheckboxState,
+  claudeChatRecord,
   claudeNamedChat,
   clearSessionProcessTable,
   cloneIdentity,
@@ -140,8 +220,10 @@ import {
   copiedAuditBlocks,
   delegatedWorktreeIntent,
   displaySlugFromDirName,
+  docsRoot,
+  engineDir,
+  gcSessionPidEntries,
   getField,
-  gitRevParseSingle,
   helperSessionPath,
   helperSessionRoot,
   idSuffix,
@@ -151,12 +233,18 @@ import {
   intentUuidForSelection,
   isArchivedIntent,
   isoTimestamp,
+  isPersonAskedSkipReason,
   isTeamUnitOwnership,
+  keepIntentEntryInRecord,
+  keepRecordKeptEntries,
+  writeTextIfChanged,
   knownAuditShardName,
   legacyBoltName,
   legacyWorktreePath,
   listIntents,
+  listSpaces,
   maximalAttemptEvents,
+  nextOpenDecision,
   OUT_OF_DATE_MAX_CHANGED,
   OUT_OF_DATE_TEXT,
   parseAuditShardEvents,
@@ -164,15 +252,17 @@ import {
   type ProcessIdentity,
   processIdentityReader,
   processIsAlive,
+  QUESTION_KIND_FIELD,
+  readActiveIntentCursor,
   readAuditShardEvents,
   readAuditShardTexts,
   readIntentRegistry,
   readSessionBinding,
-  readSessionPidEntry,
   readStateFile,
   readStateWrites,
   recordDirMatches,
   registryList,
+  replyTurnsAfter,
   relativeRecordDir,
   relativeRecordDirForSelection,
   resolveAuditProjectPath,
@@ -207,6 +297,7 @@ import {
   validSessionId,
   windowsParentEdge,
   windowsSessionProcessIdentity,
+  withdrawnTurnPositions,
   type WorkflowParticipation,
   workflowParticipation,
   type WorkflowSelection,
@@ -215,14 +306,24 @@ import {
   worktreesDir,
   writeSessionBinding,
   writeStateFile,
+  COMPOSE_ASK_TYPE,
 } from "./aidlc-record-core.ts";
 export {
   ACTIVE_INTENT_POINTER,
   activeIntent,
   activeIntentUuid,
+  addPendingPersonLines,
   ARCHIVED_INTENT_STATUS,
   attemptEventDefinitelyBefore,
   auditBlockField,
+  DECISION_CLOSING_EVENTS,
+  DECISION_GATE_ANSWER_EVENTS,
+  DECISION_PAIRING_EVENTS,
+  decisionAnsweredBy,
+  GATE_ANSWERED_DECISION_CHECKPOINTS,
+  GATE_SKIPPED_STAGES_FIELD,
+  gateStagesFromBlock,
+  gateStagesReopened,
   auditFilePath,
   type AuditMark,
   auditShardBlocks,
@@ -236,6 +337,7 @@ export {
   BOLT_SLUG_REGEX,
   boltName,
   boltSlugForUnit,
+  carryPendingPersonLines,
   CHECKBOX_MAP,
   type CheckboxLine,
   type CheckboxState,
@@ -247,8 +349,11 @@ export {
   copiedAuditBlocks,
   delegatedWorktreeIntent,
   displaySlugFromDirName,
+  docsRoot,
+  engineDir,
   getField,
   helperSessionRoot,
+  humanTurnMarkerPath,
   idSuffix,
   type IntentInfo,
   type IntentRegistryEntry,
@@ -257,16 +362,26 @@ export {
   isArchivedIntent,
   isBindableIntentRecordName,
   isoTimestamp,
+  isPersonAskedSkipReason,
   isTeamUnitOwnership,
   knownAuditShardName,
   legacyBoltName,
   legacyWorktreePath,
   listIntents,
+  listSpaces,
+  markPersonLineHeardThisTurn,
+  markPersonLinesHeard,
   maximalAttemptEvents,
+  nextOpenDecision,
   parseAuditShardEvents,
   parseCheckboxes,
+  pendingPersonLines,
+  PERSON_ASKED_SKIP_REASON,
+  personLineHeard,
+  personLineHeardThisTurn,
   type ProcessIdentity,
   projectStateForDigest,
+  QUESTION_KIND_FIELD,
   readActiveIntentCursor,
   readAuditShardEvents,
   readIntentRegistry,
@@ -295,6 +410,7 @@ export {
   setCheckbox,
   setField,
   sortAttemptEvents,
+  type SpaceInfo,
   spacesRoot,
   stateDigest,
   stateFilePath,
@@ -313,7 +429,21 @@ export {
   worktreesDir,
   writeSessionBinding,
   writeStateFile,
+  COMPOSE_ASK_TYPE,
 } from "./aidlc-record-core.ts";
+export {
+  ANSWER_MODE_FIELD,
+  ANSWER_MODE_LABELS,
+  ANSWER_MODE_QUESTION_KIND,
+  type AnswerModeChoice,
+  answerModeFromReply,
+  answerModeStageStartedFields,
+  isAnswerModeDecision,
+  latestRecordedAnswerMode,
+  type RecordedAnswerMode,
+  resolveStageAnswerMode,
+  type StageAnswerMode,
+} from "./aidlc-answer-mode.ts";
 import {
   isReviewRecordRelativePath,
   REVIEW_RECORDS_DIR,
@@ -359,6 +489,14 @@ export {
   validateUnitName,
   validReviewFindingStatus,
 } from "./aidlc-review-records.ts";
+import { parseBoltDag, parseInlineDepsList } from "./aidlc-unit-dag.ts";
+export {
+  type BoltDagParse,
+  parseBoltDag,
+  type UnitDependencyEdge,
+  UNIT_KINDS,
+  type UnitKind,
+} from "./aidlc-unit-dag.ts";
 import {
   acquireActiveDirectiveLock,
   acquireAuditLock,
@@ -367,10 +505,13 @@ import {
   activeDirectiveLockBudgetMs,
   activeSpace,
   assertNoSymlinkInChainOrThrow,
+  boundedGitMetadataText,
   DEFAULT_SPACE,
   ENGINE_DIR,
   engineDirFor,
   errorMessage,
+  gitCommonDirectory,
+  gitMetadataDirectory,
   intentsDir,
   isPlainObject,
   isReadOnlyEngineProbe,
@@ -384,6 +525,7 @@ import {
   refuseEngineObserverWrite,
   releaseAuditLock,
   releaseCanonicalOwnerStampedLock,
+  singleGitMetadataLine,
   spaceRecordRoot,
   withAuditLock,
   workspaceRoot,
@@ -412,6 +554,7 @@ export {
   FILE_CHANGED_DURING_READ,
   fileIdentity,
   type FileIdentity,
+  HARDLINK_REMEDY,
   holdsAuditLock,
   installWithoutReplacing,
   intentsDir,
@@ -432,6 +575,7 @@ export {
   releaseAuditLock,
   removeTreeSync,
   renameIntoPlace,
+  replaceWithStaged,
   ROUTE_CHECK_ENV,
   runWithOwnerStampedLock,
   sameFileIdentity,
@@ -442,6 +586,27 @@ export {
   writeBufferAtomic,
   writeFileAtomic,
 } from "./aidlc-locks.ts";
+import {
+  type AuthorityCover,
+  freshSubagentEntries,
+  inspectSubagentInflight,
+  readSubagentInflightLedger,
+  subagentInflightMarkerPath,
+  subagentSessionIdentity,
+  unrecordedFinishSince,
+} from "./aidlc-subagent-inflight.ts";
+export {
+  type AuthorityCover,
+  backgroundAgentOutSince,
+  completeSubagentInflight,
+  inspectSubagentInflight,
+  markSubagentInflight,
+  matchSubagentInflight,
+  SUBAGENT_INFLIGHT_TTL_MS,
+  type SubagentInflightMatch,
+  type SubagentInflightSummary,
+  subagentInflightMarkerPath,
+} from "./aidlc-subagent-inflight.ts";
 import {
   appendUnderHeading,
   escapeRegex,
@@ -455,6 +620,7 @@ import {
 } from "./aidlc-markdown.ts";
 export {
   appendUnderHeading,
+  ensureHeading,
   escapeRegex,
   extractMarkdownSection,
   markdownBlocks,
@@ -472,7 +638,8 @@ export {
 // runtime require() below avoids the circular import (aidlc-graph.ts
 // imports loadScopeMapping/loadStageGraph from this file). Type-only
 // imports are erased at runtime so they don't create the cycle.
-import { readRootIntegrations, withoutBom } from "./aidlc-distribution.ts";
+import { claudeSettingsHookTargets, readRootIntegrations, withoutBom } from "./aidlc-distribution.ts";
+import { clonedRepoListing, mappedRepoDir, readWorkspaceRepos, repoNotThereLine, REPOS_FILE, rootReposManifestIsAidlcs } from "./aidlc-workspace-manifest.ts";
 import type { subgraphForScope as SubgraphForScope } from "./aidlc-graph.ts";
 import type * as SwarmCheckpoints from "./aidlc-swarm-checkpoints.ts";
 import type { ConstructionEvidence } from "./aidlc-construction-checkpoints.ts";
@@ -743,7 +910,7 @@ export interface DocumentExtractorSpec {
 }
 
 // A host-specific line from harness.json, kept only when well formed.
-function hostLine<K extends "missedReplyInHost" | "agentStepInHost">(
+export function hostLine<K extends "missedReplyInHost" | "agentStepInHost" | "inHost" | "notRunYetCliFirst">(
   key: K,
   value: unknown,
 ): Partial<Record<K, { env: string[]; text: string }>> {
@@ -755,24 +922,11 @@ function hostLine<K extends "missedReplyInHost" | "agentStepInHost">(
 }
 
 function registrationLines(value: unknown): Pick<HookActivation, "registration"> {
-  const lines = value as { file?: unknown; missing?: unknown; invalid?: unknown } | null | undefined;
+  const lines = value as { file?: unknown; missing?: unknown; invalid?: unknown; unwired?: unknown } | null | undefined;
   return typeof lines?.file === "string" && lines.file !== "" && typeof lines.missing === "string" &&
-      typeof lines.invalid === "string"
-    ? { registration: { file: lines.file, missing: lines.missing, invalid: lines.invalid } }
+      typeof lines.invalid === "string" && typeof lines.unwired === "string"
+    ? { registration: { file: lines.file, missing: lines.missing, invalid: lines.invalid, unwired: lines.unwired } }
     : {};
-}
-
-// Whether the agent's shell is in the host a harness's `{ env }` names: `NAME`
-// matches when set, `NAME=value` when it holds that value (TERM_PROGRAM=kiro).
-// A `NAME=value` variable holding another value rules the host out: Kiro CLI in
-// VS Code's terminal has TERM_PROGRAM=vscode beside VS Code's own VSCODE_PID.
-function inHostShell(env: readonly string[] | undefined): boolean {
-  const entries = (env ?? []).map((entry) => {
-    const [name, value] = entry.split("=", 2);
-    return { value: value?.toLowerCase(), actual: process.env[name]?.trim().toLowerCase() };
-  });
-  if (entries.some(({ value, actual }) => value !== undefined && actual && actual !== value)) return false;
-  return entries.some(({ value, actual }) => value === undefined ? Boolean(actual) : actual === value);
 }
 
 /** A harness's advice for a host that runs no project hooks until the person acts (trust, reload, engine). */
@@ -782,11 +936,12 @@ export interface HookActivation {
   missedReplyInHost?: { env: string[]; text: string };
   missesReplies?: true;
   notRunYet?: string;
+  notRunYetCliFirst?: { env: string[]; text: string };
   notRunInWorkflow?: string;
   agentStep?: string;
   agentStepInHost?: { env: string[]; text: string };
   agentStepEdits?: string;
-  registration?: { file: string; missing: string; invalid: string };
+  registration?: { file: string; missing: string; invalid: string; unwired: string };
   startedInsideProject?: string;
 }
 
@@ -974,6 +1129,7 @@ function readShippedHarnessData(): ShippedHarnessData {
           ...(hostLine("missedReplyInHost", activation.missedReplyInHost)),
           ...(activation.missesReplies === true ? { missesReplies: true as const } : {}),
           ...(typeof activation.notRunYet === "string" ? { notRunYet: activation.notRunYet } : {}),
+          ...(typeof activation.notRunYet === "string" ? hostLine("notRunYetCliFirst", activation.notRunYetCliFirst) : {}),
           ...(typeof activation.notRunInWorkflow === "string"
             ? { notRunInWorkflow: activation.notRunInWorkflow }
             : {}),
@@ -1052,8 +1208,8 @@ function shippedRulesSubdir(): string | null {
  *
  * STRICT: a malformed block throws here rather than being silently ignored,
  * because the value becomes a process invocation and a half-parsed extractor is
- * worse than none. Absent is the normal case — the tool then probes `pdftotext`
- * on PATH and degrades to `extractor_unavailable`.
+ * worse than none. Absent is the normal case: the tool then probes `pdftotext`
+ * on PATH and, where it is missing, reads a PDF with AI-DLC's own reader.
  */
 export function documentExtractors(): ReadonlyMap<string, DocumentExtractorSpec> | null {
   return readShippedHarnessData().documentExtractors;
@@ -1336,18 +1492,6 @@ export function resolveProjectDirFromHook(importMetaUrl: string): string {
 
 // --- File paths ---
 
-// Upper-case a leading Windows drive letter and leave every other character
-// alone. VS Code-based hosts (Kiro IDE) report written files as `c:\...` while
-// the project dir carries `C:\...`, and the drive letter is the one path
-// component Windows never compares case-sensitively (per-directory case
-// sensitivity applies to names, not the volume designator), so this makes root
-// prefix checks agree without conflating directories whose names differ only
-// in case. A POSIX absolute path never starts with `<letter>:`, so the call is
-// a no-op there.
-export function normalizeDriveLetter(p: string): string {
-  return /^[a-z]:(?:[\\/]|$)/.test(p) ? p[0].toUpperCase() + p.slice(1) : p;
-}
-
 // --- Terminal-command classification (the deterministic-dispatch seam) ---
 //
 // A small set of `/aidlc` commands are TERMINAL: they map 1:1 to an
@@ -1507,7 +1651,10 @@ export function isReadOnlyNextArgv(argv: readonly string[]): boolean {
   // stays one when the refusal becomes a reading step: either way the turn
   // carries no workflow work (Full Suite 36549553601).
   if (isRefusedModifierNextArgv(args)) return true;
-  if (readNextLine(args).kind !== "exact") return false;
+  const reading = readNextLine(args);
+  if (reading.kind !== "exact") return false;
+  // A plugin command runs as itself, no workflow work.
+  if (reading.command !== undefined) return true;
   if (args.length === 1 && (args[0] === "help" || args[0] === "-h")) return true;
   const verb = leadingOrchestratorVerb(args);
   if (verb === "team-board") return true;
@@ -1659,29 +1806,11 @@ export const UTILITY_COMMANDS = [
   "resolve-env-scope", "scope-table", "stage-table", "skill-text", "upgrade",
 ] as const;
 
-export const INTENT_VERBS: ReadonlySet<string> = new Set([
-  "list",
-  "switch",
-  "create",
-  "archive",
-  "unarchive",
-  "add-repo",
-  "remove-repo",
-  "set-repos",
-  "add-checkout",
-  "remove-checkout",
-]);
-
 export const SPACE_VERBS: ReadonlySet<string> = new Set([
   "list",
   "switch",
   "create",
 ]);
-
-// The two intent lifecycle verbs that retire and revive a record without
-// touching its files: `archive` moves an in-flight or completed intent to the
-// `archived` status, `unarchive` brings it back to the status it had.
-export type IntentLifecycleVerb = "archive" | "unarchive";
 
 // The verbs that change where a piece of work's code is, by name: `add-repo`
 // and `remove-repo` one of its sibling repos, `set-repos` the whole set (an
@@ -1702,21 +1831,21 @@ export type WorkspaceCommand =
   | { kind: "create-intent"; noun: "intent"; rest: string[] }
   // `rest` carries the verb's trailing flags (`--reason <text>`) through to the
   // utility argv verbatim, the same way `create-intent` forwards its args.
-  | { kind: IntentLifecycleVerb; noun: "intent"; name: string; rest: string[] }
+  | { kind: IntentLifecycleVerb | "delete"; noun: "intent"; name: string; rest: string[] }
   | { kind: IntentRepoVerb; noun: "intent"; name: string; rest: string[] }
   | { kind: "help"; noun: WorkspaceNoun }
   | {
       kind: "error";
       noun: WorkspaceNoun;
       code: "missing-name" | "unexpected-arguments";
-      verb: "switch" | "create" | "space-create" | IntentLifecycleVerb | IntentRepoVerb;
+      verb: "switch" | "create" | "space-create" | IntentLifecycleVerb | "delete" | IntentRepoVerb;
       message: string;
     }
   | { kind: "not-workspace" };
 
 function missingWorkspaceName(
   noun: WorkspaceNoun,
-  verb: "switch" | "create" | "space-create" | IntentLifecycleVerb | IntentRepoVerb,
+  verb: "switch" | "create" | "space-create" | IntentLifecycleVerb | "delete" | IntentRepoVerb,
 ): WorkspaceCommand {
   const usage = verb === "space-create"
     ? "space-create <name>"
@@ -1728,7 +1857,7 @@ function missingWorkspaceName(
     noun,
     code: "missing-name",
     verb,
-    message: `Usage: aidlc ${usage}`,
+    message: `Usage: ${entrySkillInvocation()} ${usage}`,
   };
 }
 
@@ -1744,16 +1873,12 @@ function unexpectedWorkspaceArguments(
     noun,
     code: "unexpected-arguments",
     verb,
-    message: `Usage: aidlc ${usage}`,
+    message: `Usage: ${entrySkillInvocation()} ${usage}`,
   };
 }
 
 export function isWorkspaceNoun(token: string | undefined): token is WorkspaceNoun {
   return (WORKSPACE_NOUNS as readonly (string | undefined)[]).includes(token);
-}
-
-function isIntentLifecycleVerb(token: string | undefined): token is IntentLifecycleVerb {
-  return token === "archive" || token === "unarchive";
 }
 
 function isIntentRepoVerb(token: string | undefined): token is IntentRepoVerb {
@@ -1814,7 +1939,7 @@ export function parseWorkspaceCommand(tokens: readonly string[]): WorkspaceComma
     if (verbOrName === "create") {
       return { kind: "create-intent", noun, rest: tokens.slice(2) };
     }
-    if (isIntentLifecycleVerb(verbOrName) || isIntentRepoVerb(verbOrName)) {
+    if (isIntentLifecycleVerb(verbOrName) || verbOrName === "delete" || isIntentRepoVerb(verbOrName)) {
       const name = tokens[2];
       if (name === undefined || (name.startsWith("--") && !(verbOrName === "set-repos" && name === "--all"))) {
         return missingWorkspaceName(noun, verbOrName);
@@ -1866,6 +1991,7 @@ export function workspaceCommandUtilityArgv(
     }
     case "archive":
     case "unarchive":
+    case "delete":
     case "add-repo":
     case "remove-repo":
     case "set-repos":
@@ -2051,9 +2177,8 @@ export function commandArgSpans(raw: string): CommandArgSpan[] {
 // its hooks a quoted phrase with the quotes removed and the spaces kept, so
 // "Hello,  World!" arrives as two tokens. `words` is some of the line's tokens
 // in order, separated by whitespace. When one stretch of the line's tokens,
-// side by side, spells them, each separator takes the spaces and tabs typed
-// there; any other gap (a line break, a no-break or other Unicode space) stays
-// one plain space, as the split hands it on. Read by text alone a flag's value
+// side by side, spells them, each separator takes the gap typed there as
+// typedWordGap keeps it; any other gap stays the join's. Read by text alone a flag's value
 // can spell a word too (`--scope bugfix  bugfix bugfix is broken`), so words no
 // stretch spells, or two stretches spell with different spacing, keep the
 // join's spaces. A token lines up only whole, at a whitespace boundary, and
@@ -2093,7 +2218,7 @@ function spacedFrom(words: string, raw: string, tokens: CommandArgSpan[], first:
     while (at < words.length && /\s/.test(words[at])) at++;
     if (at === words.length) return spaced + words.slice(to);
     const typed = k + 1 < tokens.length ? raw.slice(tokens[k].end, tokens[k + 1].start) : "";
-    spaced += /^[ \t]+$/.test(typed) ? typed : words.slice(to, at);
+    spaced += typedWordGap(typed) ?? words.slice(to, at);
   }
   return null;
 }
@@ -2121,7 +2246,7 @@ export type PluginCommand =
 export function parsePluginCommand(args: readonly string[]): PluginCommand {
   if (args[0] !== "plugin") return { kind: "not-plugin" };
   const verb = args[1];
-  if (verb === "help" || verb === "-h" || verb === "--help") {
+  if (verb === undefined || verb === "help" || verb === "-h" || verb === "--help") {
     return { kind: "help" };
   }
   const target = verb === "select"
@@ -2138,10 +2263,9 @@ export function parsePluginCommand(args: readonly string[]): PluginCommand {
   if (target !== undefined) {
     return { kind: "run", argv: [target, ...args.slice(2)] };
   }
-  const detail = verb ? `unknown verb '${verb}'` : "missing verb";
   return {
     kind: "error",
-    message: `aidlc: ${detail} for noun 'plugin'; try 'aidlc help --all'`,
+    message: `\`${entrySkillInvocation()} plugin ${verb}\` is not a plugin command; the plugin commands are select, list, sync, validate and build`,
   };
 }
 
@@ -2229,13 +2353,16 @@ export function parseKnowledgeCommand(args: readonly string[]): KnowledgeCommand
   if (verb === "help" || verb === "-h" || verb === "--help") {
     return { kind: "help" };
   }
-  if (verb !== undefined && KNOWLEDGE_VERBS.includes(verb)) {
+  if (verb === undefined) {
+    return { kind: "error", message: "aidlc: missing verb for noun 'knowledge'; try 'aidlc help --all'" };
+  }
+  if (KNOWLEDGE_VERBS.includes(verb)) {
     return { kind: "run", argv: [verb, ...args.slice(2)] };
   }
-  const detail = verb ? `unknown verb '${verb}'` : "missing verb";
   return {
     kind: "error",
-    message: `aidlc: ${detail} for noun 'knowledge'; try 'aidlc help --all'`,
+    message: `\`${entrySkillInvocation()} knowledge ${verb}\` is not a knowledge command; the knowledge commands are ` +
+      `${KNOWLEDGE_VERBS.slice(0, -1).join(", ")} and ${KNOWLEDGE_VERBS.at(-1)}`,
   };
 }
 
@@ -2321,8 +2448,10 @@ export function classifyTerminalCommand(argv: string[], projectDir?: string, ses
   // A line the engine would hand to the agent is never acted on here: a seam
   // that runs before any agent reads the line must stand back from it, which is
   // what readNextLine answers for both of us. Only an exact line is this
-  // engine's own command.
-  if (readNextLine(args).kind !== "exact") return null;
+  // engine's own command. A plugin command stays on the engine and conductor
+  // path, as park does: no seam runs a plugin's code off-band.
+  const reading = readNextLine(args);
+  if (reading.kind !== "exact" || reading.command !== undefined) return null;
   // A SOLE bare `help` / `-h` token is a help REQUEST (terminal, read-only);
   // mirrors parseNextFlags in the engine. Without this the token reads as
   // freeform intent text and the funnel offers to create an intent named
@@ -2349,8 +2478,9 @@ export function classifyTerminalCommand(argv: string[], projectDir?: string, ses
     // Intent creation mutates workflow state and must remain on the normal
     // engine/conductor/shell path. In particular, Kiro's prompt interceptor has
     // no session_id, while the shell PostToolUse event does; executing creation
-    // off-band would make exact session ownership impossible.
-    if (workspaceCommand.kind === "create-intent") return null;
+    // off-band would make exact session ownership impossible. A delete waits
+    // for the engine's one question, which no seam can ask.
+    if (workspaceCommand.kind === "create-intent" || workspaceCommand.kind === "delete") return null;
     // A switch is terminal only when it is exactly a record's name: words after
     // the name are the agent's to read (the engine hands them over with the
     // switch), and a name that is no record goes to the agent with the noun's
@@ -2482,6 +2612,17 @@ export const CLAUDE_HOST_TEMPLATES: readonly HostTurnTemplate[] = [
     name: "claude session message",
     pattern: /^<cross-session-message(?: [^\r\n]*)?>\r?\n[\s\S]*\r?\n<\/cross-session-message>$/,
   },
+  // The Claude desktop app's other turns (2.1.31x, captured live): its events
+  // are one element each, its note after a quit is one sentence, and a session
+  // started from another one opens with that session's brief.
+  { name: "claude side sessions event", pattern: /^<side-sessions-event>[\s\S]*<\/side-sessions-event>$/ },
+  { name: "claude ci monitor event", pattern: /^<ci-monitor-event>[\s\S]*<\/ci-monitor-event>$/ },
+  { name: "claude app resume", pattern: /^The app was quit while you were working\. Please continue from where you left off\.$/ },
+  // The app puts its own `<system-reminder>` blocks ahead of the brief.
+  {
+    name: "claude session brief",
+    pattern: /^\s*(?:<system-reminder>(?:(?!<\/system-reminder>)[\s\S])*<\/system-reminder>\s*)*(?:Background|Task) \(from the session that started this one\):\r?\n/,
+  },
 ];
 
 // The whole prompt is one of the host's fixed sentences. Null otherwise.
@@ -2506,7 +2647,7 @@ export function suppliedTurnOrigin(value: unknown): TurnOrigin | null {
 
 // The last `maxBytes` of a file as text, from its first whole line. Chat
 // records grow for a whole session; the entry for this turn is at the end.
-function tailText(path: string, maxBytes: number): string | null {
+export function tailText(path: string, maxBytes: number): string | null {
   let fd: number | null = null;
   try {
     fd = openSync(path, "r");
@@ -2574,12 +2715,15 @@ function entryText(content: unknown): string {
 
 // The newest `type: "user"` entry of a JSONL chat record whose text is exactly
 // this prompt and that `matches`; `entryOf` finds the entry in a line (Kiro
-// wraps each one). Null when there is none, or the record cannot be read.
+// wraps each one), `rowText` the prompt a row's text stands for (a host that
+// wraps a command in its own envelope). Null when there is none, or the record
+// cannot be read.
 function newestUserEntry(
   path: string,
   prompt: string,
   matches: (entry: Record<string, unknown>) => boolean,
   entryOf: (line: Record<string, unknown>) => unknown = (line) => line,
+  rowText: (text: string) => string = (text) => text,
 ): Record<string, unknown> | null {
   const text = tailText(path, 1 << 20);
   if (text === null) return null;
@@ -2603,7 +2747,7 @@ function newestUserEntry(
     const content = message !== null && typeof message === "object"
       ? (message as Record<string, unknown>).content
       : record.content;
-    if (entryText(content).trim() === want) return record;
+    if (rowText(entryText(content).trim()).trim() === want) return record;
   }
   return null;
 }
@@ -2773,7 +2917,7 @@ function kiroCliSteersRecordedPath(projectDir: string, sessionId: string): strin
   return segment ? join(sessionsDir(projectDir), `.kiro-cli-steers-${segment}.json`) : "";
 }
 
-function kiroCliSteersRecorded(projectDir: string, sessionId: string): string[] {
+export function kiroCliSteersRecorded(projectDir: string, sessionId: string): string[] {
   try {
     const ids: unknown = JSON.parse(readFileSync(kiroCliSteersRecordedPath(projectDir, sessionId), "utf-8"));
     return Array.isArray(ids) ? ids.filter((id): id is string => typeof id === "string") : [];
@@ -2821,15 +2965,27 @@ export function kiroTurnOrigin(options: {
 // row for this `prompt_id` with exactly this text. Claude Code names the turn's
 // origin on it (measured 2.1.280: `turnOrigin: "task_notification"`,
 // `promptSource: "system"`, `origin.kind: "task-notification"` for a
-// background task's notice; `human`/`typed` for a typed turn, `sdk` for one
-// sent through the SDK). A message the person sends while a turn runs has no
+// background task's notice; `human`/`typed` for a typed turn; measured 2.1.278
+// and 2.1.318: `turnOrigin: "scheduled"` for a scheduled wake-up). A row with
+// neither mark decides nothing: the desktop app sends the person's messages and
+// its own notes alike as `sdk`, so its words decide (claudeHostTemplateOrigin
+// in the human-turn hook). A message the person sends while a turn runs has no
 // row of its own (it rides the running turn's prompt id), so no row means
-// nothing is known.
-const CLAUDE_HOST_TURN_ORIGINS = new Set(["task_notification"]);
+// nothing is known. A slash command's row holds Claude Code's envelope of it
+// (`<command-message>`, `<command-name>`, `<command-args>`, captured live on
+// both builds): its command name and arguments are the prompt the hook got.
+const CLAUDE_HOST_TURN_ORIGINS = new Set(["task_notification", "scheduled"]);
 export function claudeTranscriptOrigin(transcriptPath: unknown, promptId: unknown, prompt: string): TurnOrigin | null {
   if (typeof transcriptPath !== "string" || !transcriptPath.endsWith(".jsonl") || !prompt.trim()) return null;
   const id = typeof promptId === "string" && promptId.trim() ? promptId.trim() : null;
-  const entry = newestUserEntry(transcriptPath, prompt, (row) => id === null || row.promptId === id);
+  const commandPrompt = (text: string): string => {
+    const envelope = /^<command-message>[^<]*<\/command-message>\s*<command-name>([^<]*)<\/command-name>(?:\s*<command-args>([\s\S]*)<\/command-args>)?\s*$/
+      .exec(text);
+    if (envelope === null) return text;
+    const args = (envelope[2] ?? "").trim();
+    return args ? `${envelope[1].trim()} ${args}` : envelope[1].trim();
+  };
+  const entry = newestUserEntry(transcriptPath, prompt, (row) => id === null || row.promptId === id, undefined, commandPrompt);
   if (entry === null) return null;
   const origin = entry.origin !== null && typeof entry.origin === "object"
     ? (entry.origin as Record<string, unknown>).kind
@@ -2842,7 +2998,8 @@ export function claudeTranscriptOrigin(transcriptPath: unknown, promptId: unknow
   ) {
     return { kind: "host", reason: turnOrigin ?? (typeof origin === "string" ? origin : "system"), source: "record" };
   }
-  return { kind: "person", source: "record" };
+  if (origin === "human" || turnOrigin === "human" || entry.promptSource === "typed") return { kind: "person", source: "record" };
+  return null;
 }
 
 // Who wrote a message Claude Code fed into a running turn. The transcript keeps
@@ -3047,7 +3204,7 @@ const sourceEngineDispatcher = new RegExp(
 // Canonicalize only the engine tools these detectors own so the Bun and native
 // spellings share one classification policy. Other engine tools remain untouched.
 function canonicalEngineCommand(text: string): string {
-  return text
+  return withoutBunLaunchOptions(text)
     .replace(sourceEngineDispatcher, "aidlc ")
     .replace(
       /\baidlc\s+engine\s+orchestrate\s+help\b/g,
@@ -3162,7 +3319,7 @@ function unescapeUnquotedShellTextForEngagement(text: string): string {
   return result;
 }
 
-function sameDirectory(left: string, right: string): boolean {
+export function sameDirectory(left: string, right: string): boolean {
   const canonical = (directory: string): string => {
     let path = resolvePath(directory);
     try {
@@ -3349,7 +3506,9 @@ function engineInvocationFromWords(
   }
   if (commandIndex >= tokens.length) return null;
   const viaBun = base(tokens[commandIndex]) === "bun";
-  if (viaBun) commandIndex++;
+  const bunIndex = commandIndex;
+  // A copy launch's two Bun options (bunLaunchOptionWords) read as the launch without them.
+  if (viaBun) commandIndex += 1 + bunLaunchOptionWords(tokens, commandIndex + 1);
   if (commandIndex >= tokens.length) return null;
   if (!/^(?:aidlc|aidlc\.ts|aidlc-(?:orchestrate|state|jump|bolt|swarm|unit)(?:\.ts)?)$/.test(base(tokens[commandIndex]))) {
     // Unsupported interpreters do not become Bun transports merely because a
@@ -3359,7 +3518,7 @@ function engineInvocationFromWords(
   let command = tokens[commandIndex].replaceAll("\\", "/").split("/").pop() ?? "";
   if (command === "aidlc.ts") {
     if (
-      !/(?:^|[/\\])bun$/.test(tokens[commandIndex - 1] ?? "") ||
+      !viaBun || !/(?:^|[/\\])bun$/.test(tokens[bunIndex] ?? "") ||
       !new RegExp(`${sourceEngineDispatcherPath}$`).test(tokens[commandIndex])
     ) return "opaque";
     command = "aidlc";
@@ -3502,7 +3661,7 @@ export function settingsBesideDecision(
   const run = Bun.spawnSync({
     cmd: isCompiledExecutable()
       ? [process.execPath, ...args]
-      : [process.execPath, join(dirname(fileURLToPath(import.meta.url)), "aidlc.ts"), ...args],
+      : [process.execPath, ...bunLaunchFlags(), join(dirname(fileURLToPath(import.meta.url)), "aidlc.ts"), ...args],
     env: hookChildEnv(projectDir, session ?? undefined),
     stdout: "pipe",
     stderr: "pipe",
@@ -4043,17 +4202,31 @@ export function relativeCodekbDir(projectDir: string, repo: string, space?: stri
   return `aidlc/spaces/${sp}/codekb/${repo}`;
 }
 
+// The repository NAME for a checkout whose project root is a LINKED GIT
+// WORKTREE, else null so the caller keeps `basename(projectDir)`.
+//
+// `git worktree add` names its directory after a branch, so in a linked worktree
+// basename(projectDir) is a branch name rather than a repository name. The shared
+// git dir lives inside the MAIN checkout, so its parent's basename is the
+// repository name. Both git dirs are resolved against projectDir, where git
+// measured them (gitCommonDirOf), and a linked worktree is the only topology
+// where they differ (`--git-dir` is `<common>/worktrees/<name>`): a main
+// checkout, a subdirectory of one and a repository nested inside another all
+// return null and keep basename(projectDir).
+//
+// Deliberately NOT the `origin` remote: that would also cover a clone whose
+// directory name differs from the repository, but remote names are mutable (a
+// rename or a re-point would move a workspace's store) and it would change
+// resolution for every checkout whose remote and directory names differ. A
+// location is stable; widening identity to the remote is a separate decision.
 function mainCheckoutRepoName(projectDir: string): string | null {
-  const gitDirRaw = gitRevParseSingle(projectDir, "--git-dir");
-  if (gitDirRaw === null) return null; // not a git repository
-  const commonRaw = gitRevParseSingle(projectDir, "--git-common-dir");
-  if (commonRaw === null) return null;
+  const dirs = gitCommonDirOf(projectDir);
+  if (!dirs.ok) return null; // not a git repository
   let gitDirAbs: string;
   let commonAbs: string;
   try {
-    // Resolved against projectDir — the directory both were measured in.
-    gitDirAbs = realpathSync(resolvePath(projectDir, gitDirRaw));
-    commonAbs = realpathSync(resolvePath(projectDir, commonRaw));
+    gitDirAbs = realpathSync(dirs.own);
+    commonAbs = realpathSync(dirs.common);
   } catch {
     return null;
   }
@@ -4630,13 +4803,21 @@ export function codekbFingerprintExcludes(projectDir: string, sourceDir: string)
 // repo holds none of these files. The source registry is AI-DLC's boundary
 // file, like its settings files, and every repo root may hold one, a recorded
 // checkout's included: known by its listing name
-// (`<label>@checkout/.aidlc-source-paths.json`), as a claim is read.
+// (`<label>@checkout/.aidlc-source-paths.json`), as a claim is read. The root
+// repos.json, when it is the workspace's repo list (rootReposManifestIsAidlcs),
+// is AI-DLC's: config's refresh moves it into aidlc/ while work may be open, and
+// that move is nobody's change to the source.
 export function aidlcOwnedSourceKey(projectDir: string): (pathKey: string) => boolean {
   const owned = codekbFingerprintExcludes(projectDir, projectDir);
+  let rootList: boolean | undefined;
   return (pathKey) => {
     const parsed = splitSourcePathKey(pathKey);
     if (parsed === null) return false;
     if (parsed.path === SOURCE_FINGERPRINT_REGISTRY) return true;
+    if (parsed.repo === "" && parsed.path === REPOS_FILE) {
+      rootList ??= rootReposManifestIsAidlcs(projectDir);
+      return rootList;
+    }
     const slash = parsed.path.indexOf("/");
     if (
       parsed.repo === "" && slash > 0 && parsed.path.slice(slash + 1) === SOURCE_FINGERPRINT_REGISTRY &&
@@ -4671,20 +4852,38 @@ function sourceKeysChangedOutsideAidlc(
 }
 
 // The paths outside AI-DLC's own files that moved since a kept listing (a
-// review's `Source Listing`), as `<repo>\0<path>` keys. Null when no listing
-// was kept or it does not read back exactly: the caller then compares
-// fingerprints.
+// review's `Source Listing`, kept at the row `from`), as `<repo>\0<path>` keys;
+// a repo that joined the work since counts from what it held when it joined
+// (withRepoBaselineAdditions). A path Git ignores and HEAD does not track (a
+// tool's cache) is left out, as no Unit can claim it; a path in a checkout
+// nested in the project, a link's target or a recorded checkout is that
+// checkout's own source (sourceClaimCheckout judges it there), so the project's
+// .gitignore never leaves it out. Null when no listing was kept or it does not
+// read back exactly: the caller then compares fingerprints.
 export function sourceKeysChangedOutsideAidlcSince(
   projectDir: string,
   stageSlug: string,
   listing: string | undefined,
   current: WorkspaceSourceState,
-  intent?: string,
-  space?: string,
+  rows: readonly AuditShardEvent[],
+  from: AuditShardEvent | null,
 ): Set<string> | null {
-  const recorded = listing === undefined ? null : readBaselineSourceSnapshot(projectDir, stageSlug, listing, intent, space);
+  const recorded = listing === undefined ? null : readBaselineSourceSnapshot(projectDir, stageSlug, listing);
   if (recorded === null) return null;
-  return sourceKeysChangedOutsideAidlc(projectDir, recordedSourceListingForCompare(projectDir, recorded, current, intent, space), current.listing);
+  const joined = withRepoBaselineAdditions(projectDir, stageSlug, { state: "ready", listing: recorded }, rows, from);
+  const start = joined.state === "ready" ? joined.listing : recorded;
+  const changed = sourceKeysChangedOutsideAidlc(projectDir, recordedSourceListingForCompare(projectDir, start, current), current.listing);
+  if (changed.size === 0) return changed;
+  const checkouts = readRecordedSourceCheckouts(projectDir);
+  const rootsOwn = [...changed].filter((key) => {
+    const parsed = splitSourcePathKey(key);
+    if (parsed === null) return false;
+    if (parsed.repo !== "") return true;
+    const claim = sourceClaimCheckout(projectDir, parsed.path, true, checkouts);
+    return claim.reason === undefined && claim.dir === projectDir;
+  });
+  for (const key of unclaimableIgnoredSourceKeys(projectDir, rootsOwn, false)) changed.delete(key);
+  return changed;
 }
 
 // A kept listing as the walk would list it now, to compare with `current`.
@@ -4780,7 +4979,7 @@ export function codekbStoreIsCurrent(
 // One spelling of a scope path for comparing: a leading "./" and a trailing "/" go, and
 // the repo root ("." or "./") becomes "". `a`, `a/` and `./a/` name the same entry. A
 // backslash is left alone: the source fingerprint turns a backslash into / before it calls
-// this; nothing else does.
+// this.
 export function normalizeScopePath(path: string): string {
   const normalized = path.replace(/^(?:\.\/)+/, "").replace(/\/+$/, "");
   return normalized === "." ? "" : normalized;
@@ -4835,12 +5034,16 @@ export function uuidv7(): string {
   return `${body.slice(0, 8)}-${body.slice(8, 12)}-${body.slice(12, 16)}-${body.slice(16, 20)}-${body.slice(20, 32)}`;
 }
 
-// Deterministic free-text → SLUG_RE-valid kebab: lowercase; non-alphanumerics →
-// hyphens; collapse + trim hyphens; cap length; ensure a leading letter. Pure +
-// idempotent (slugify(slugify(x)) === slugify(x)). Falls back to "intent" when
-// the input reduces to empty.
+// Deterministic free-text → SLUG_RE-valid kebab: accents dropped (as
+// folderRepoName drops them, so "Cálculo" is calculo and not c-lculo, and a
+// macOS (NFD) and a Windows or Linux (NFC) spelling of one name agree);
+// lowercase; non-alphanumerics → hyphens; collapse + trim hyphens; cap length;
+// ensure a leading letter. Pure + idempotent (slugify(slugify(x)) ===
+// slugify(x)). Falls back to "intent" when the input reduces to empty.
 export function slugify(text: string, maxLength = 48): string {
   let s = text
+    .normalize("NFKD")
+    .replace(/\p{M}+/gu, "")
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, "-")
     .replace(/^-+|-+$/g, "")
@@ -4990,13 +5193,20 @@ export function appendIntentToRegistry(
   writeIntentRegistry(projectDir, list, space);
 }
 
+// The build-out's own module (aidlc-unit-teams.ts) imports this file, so it is
+// required lazily.
+const unitTeams = (): typeof import("./aidlc-unit-teams.ts") => require("./aidlc-unit-teams.ts");
+
 // Write a space's registry. A file git left conflicted was read as every row of
 // both sides, so this write keeps them all; the person hears once that git
 // still shows the file as conflicted. Their git is theirs: nothing is staged.
 // A file nothing can read (a hand edit gone wrong) is never written over: it is
-// kept byte for byte under a new name beside the new list.
-export function writeIntentRegistry(projectDir: string, list: IntentRegistryEntry[], space?: string): void {
+// kept byte for byte under a new name beside the new list. A row its own record
+// folder keeps (a Unit's build) is written back there.
+export function writeIntentRegistry(projectDir: string, all: IntentRegistryEntry[], space?: string): void {
+  const list = keepRecordKeptEntries(projectDir, all, space);
   const path = intentsRegistryPath(projectDir, space);
+  if (list.length === 0 && all.length > 0 && !existsSync(path)) return;
   let bytes: Buffer | null = null;
   try {
     bytes = readFileSync(path);
@@ -5008,7 +5218,7 @@ export function writeIntentRegistry(projectDir: string, list: IntentRegistryEntr
   const unreadable = text !== null && !conflicted && text.trim() !== "" && registryList(text) === null;
   mkdirSync(dirname(path), { recursive: true });
   const keptAs = bytes && unreadable ? keepUnreadableRegistry(path, bytes) : null;
-  writeFileAtomic(path, `${JSON.stringify(list, null, 2)}\n`);
+  writeTextIfChanged(path, `${JSON.stringify(list, null, 2)}\n`);
   const shown = (file: string) => toPosix(relative(projectDir, file));
   const line = conflicted
     ? `Your list of work, ${shown(path)}, had a git conflict: every piece of work ` +
@@ -5040,36 +5250,6 @@ function keepUnreadableRegistry(path: string, bytes: Buffer): string {
       if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
     }
   }
-}
-
-// --- The deterministic query layer: "what exists" (one source, two modes) ----
-//
-// listSpaces()/listIntents() are the single shared readers the verb handlers,
-// the auto-create gate, the resume-rebind, and the statusline all call (P4
-// query-layer box). Pure reads — they never mutate. A space exists iff its dir
-// is present under aidlc/spaces/; an intent's authoritative row is the
-// registry, joined with the on-disk record presence.
-
-export interface SpaceInfo {
-  name: string;
-  active: boolean;
-}
-
-// Enumerate the spaces (dir names under aidlc/spaces/), sorted, each flagged
-// active per the active-space cursor. "default" is always reported even when no
-// spaces dir exists yet (the resolver treats it as always-valid — activeSpace()
-// returns it), so the listing never claims zero spaces on a fresh shell.
-export function listSpaces(projectDir: string, activeOverride?: string): SpaceInfo[] {
-  const active = activeOverride ?? activeSpace(projectDir);
-  const names = new Set<string>([DEFAULT_SPACE]);
-  try {
-    for (const name of readdirSync(spacesRoot(projectDir))) {
-      if (statSync(join(spacesRoot(projectDir), name)).isDirectory()) names.add(name);
-    }
-  } catch {
-    // no spaces dir → just the always-present default
-  }
-  return [...names].sort().map((name) => ({ name, active: name === active }));
 }
 
 // Enumerate a space's intents from the registry, joined with the on-disk record
@@ -5291,43 +5471,58 @@ export function setActiveIntentCursor(projectDir: string, dirName: string, space
 // Remove a space's active-intent cursor so no record resolves implicitly until
 // the human picks one (`intent <name>`) or creates new work. Best-effort and
 // idempotent, like the writer: an absent cursor is already the desired state.
+// A git worktree with no cursor of its own reads its main checkout's, so when
+// that one still names the record, the worktree gets an empty cursor of its own,
+// which names none; the main checkout's cursor is that checkout's and stays.
 export function clearActiveIntentCursor(
   projectDir: string,
   space?: string,
   expectedIntent?: string,
 ): void {
   const path = join(intentsDir(projectDir, space), ACTIVE_INTENT_POINTER);
-  if (expectedIntent !== undefined) {
-    const staged = `${path}.clear-${process.pid}-${randomUUID()}`;
-    try {
-      renameSync(path, staged);
-    } catch {
+  try {
+    if (expectedIntent !== undefined) {
+      const staged = `${path}.clear-${process.pid}-${randomUUID()}`;
+      try {
+        renameSync(path, staged);
+      } catch {
+        return;
+      }
+      try {
+        const captured = readFileSync(staged, "utf-8").trim();
+        if (captured !== expectedIntent && !existsSync(path)) {
+          try {
+            renameSync(staged, path);
+            return;
+          } catch {
+            // A concurrent switch won the destination. Keep its newer cursor.
+          }
+        }
+      } catch {
+        // An unreadable captured cursor is stale runtime state.
+      }
+      try {
+        unlinkSync(staged);
+      } catch {
+        /* already moved or removed */
+      }
       return;
     }
     try {
-      const captured = readFileSync(staged, "utf-8").trim();
-      if (captured !== expectedIntent && !existsSync(path)) {
-        try {
-          renameSync(staged, path);
-          return;
-        } catch {
-          // A concurrent switch won the destination. Keep its newer cursor.
-        }
+      unlinkSync(path);
+    } catch {
+      /* absent cursor, or per-user state is unwritable: nothing to clear */
+    }
+  } finally {
+    // Whichever way the clear went: a cursor a switch wrote meanwhile is kept.
+    const still = readActiveIntentCursor(projectDir, space);
+    if (still !== null && (expectedIntent === undefined || still === expectedIntent)) {
+      try {
+        writeFileSync(path, "", { flag: "wx" });
+      } catch {
+        /* per-user cursor; best-effort */
       }
-    } catch {
-      // An unreadable captured cursor is stale runtime state.
     }
-    try {
-      unlinkSync(staged);
-    } catch {
-      /* already moved or removed */
-    }
-    return;
-  }
-  try {
-    unlinkSync(path);
-  } catch {
-    /* absent cursor, or per-user state is unwritable — nothing to clear */
   }
 }
 
@@ -5928,7 +6123,7 @@ export function requireProtectedResponse(
   const question = readProtectedQuestion(projectDir, session);
   const response = readProtectedResponse(projectDir, session);
   const recovery = expected.kind === "verification-command" ? verificationCommandRecovery()
-    : expected.kind === "construction-policy" ? CONSTRUCTION_POLICY_RECOVERY
+    : expected.kind === "construction-policy" ? constructionPolicyRecovery()
     : `Re-ask with ${aidlcToolInvocation("bolt")} checkpoint --action ask --unit "<unit>" --kind <unit|skeleton> or ` +
       `${aidlcToolInvocation("bolt")} swarm-checkpoint --action ask --batch <number> --units "<units>", then wait for Approve or Request Changes.`;
   // The person replied to this exact question (the hook's record); the choice
@@ -6944,205 +7139,6 @@ export function takeSessionSelectionNotice(projectDir: string, sessionId: string
   }
 }
 
-// Lines the person must hear that the engine puts on a step the agent passes
-// through without speaking (the print that creates the work, the reply to
-// "new project or existing code"). They are kept for this chat and said, in
-// order, with the next step the agent speaks from, then cleared. They belong to
-// the person's current turn, and a line still waiting when that turn ends is
-// carried into the next one (carryPendingPersonLines, from the prompt hook and
-// from creation), so one the person has not heard yet is not lost because they
-// answered something in between; an age past PENDING_PERSON_LINES_MAX_AGE_MS
-// ends the wait, and nothing surfaces in another chat. The same file keeps,
-// per work, the lines this chat has already heard that the engine would
-// otherwise repeat (a finished stage that is out of date).
-const PENDING_PERSON_LINES_MAX_AGE_MS = 15 * 60 * 1000;
-const PERSON_LINES_SAID_MAX = 20;
-
-interface PendingPersonLine {
-  line: string;
-  at: number;
-  // The person's turn the line belongs to.
-  turn: string;
-}
-
-interface PendingPersonLines {
-  lines: PendingPersonLine[];
-  // Lines this chat already heard on this work.
-  said: string[];
-}
-
-function pendingPersonLinesPath(projectDir: string, sessionId: string): string {
-  const recordPath = sessionRecordPath(projectDir, sessionId);
-  return recordPath ? `${recordPath}.person-lines` : "";
-}
-
-// The selected work, and the person's current turn on it as the prompt hook
-// marks it.
-function personTurnAndWork(projectDir: string): { turn: string; work: string } {
-  try {
-    const selection = resolveWorkflowSelection(projectDir);
-    if (!selection.intent) return { turn: "none", work: "none" };
-    const work = `${selection.space}/${selection.intent}`;
-    try {
-      return { turn: String(statSync(humanTurnMarkerPath(projectDir, selection.intent, selection.space)).mtimeMs), work };
-    } catch {
-      return { turn: "none", work };
-    }
-  } catch {
-    return { turn: "none", work: "none" };
-  }
-}
-
-function readPendingPersonLines(path: string, turn: string, work: string): PendingPersonLines {
-  try {
-    const saved = JSON.parse(readFileSync(path, "utf-8")) as { work?: unknown; lines?: unknown; said?: unknown };
-    const now = Date.now();
-    const lines = (Array.isArray(saved.lines) ? saved.lines : []).filter((entry): entry is PendingPersonLine => {
-      if (!entry || typeof entry !== "object") return false;
-      const { line, at, turn: lineTurn } = entry as Partial<PendingPersonLine>;
-      if (typeof line !== "string" || typeof at !== "number") return false;
-      return lineTurn === turn && now - at <= PENDING_PERSON_LINES_MAX_AGE_MS;
-    });
-    const said = saved.work === work && Array.isArray(saved.said)
-      ? saved.said.filter((line): line is string => typeof line === "string")
-      : [];
-    return { lines, said };
-  } catch {
-    return { lines: [], said: [] };
-  }
-}
-
-function writePendingPersonLines(projectDir: string, path: string, work: string, saved: PendingPersonLines): void {
-  if (saved.lines.length === 0 && saved.said.length === 0) {
-    rmSync(path, { force: true });
-    return;
-  }
-  mkdirSync(sessionsDir(projectDir), { recursive: true });
-  writeFileSync(path, `${JSON.stringify({ work, ...saved })}\n`, "utf-8");
-}
-
-// Keep the lines for the next step the agent speaks from. False when they
-// could not be kept, so the caller says them on its own step instead.
-export function addPendingPersonLines(
-  projectDir: string,
-  sessionId: string,
-  lines: readonly string[],
-): boolean {
-  const path = pendingPersonLinesPath(projectDir, sessionId);
-  const added = lines.filter((line) => line.trim().length > 0);
-  if (!path || added.length === 0) return false;
-  const { turn, work } = personTurnAndWork(projectDir);
-  try {
-    const saved = readPendingPersonLines(path, turn, work);
-    const at = Date.now();
-    for (const line of added) saved.lines.push({ line, at, turn });
-    writePendingPersonLines(projectDir, path, work, saved);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-// The lines waiting for the next step the agent speaks from. `said()` clears
-// them once the step carries them; until then they stay waiting.
-export function pendingPersonLines(projectDir: string, sessionId: string): { lines: string[]; said(): void } {
-  const path = pendingPersonLinesPath(projectDir, sessionId);
-  const none = { lines: [], said: () => {} };
-  if (!path || !existsSync(path)) return none;
-  const { turn, work } = personTurnAndWork(projectDir);
-  const saved = readPendingPersonLines(path, turn, work);
-  return {
-    lines: saved.lines.map((entry) => entry.line),
-    said: () => {
-      try {
-        writePendingPersonLines(projectDir, path, work, { lines: [], said: saved.said });
-      } catch {
-        /* the next step says them again rather than never */
-      }
-    },
-  };
-}
-
-/**
- * Keep the lines the person has not heard yet when what they are keyed to moves
- * on: this chat starts new work (creation selects the new record), or the person
- * takes another turn before any step said them (they answered a question the
- * agent asked of its own accord, which is how a switch line went unsaid on Kiro
- * CLI). Either way the line is still about what they just asked for, so it
- * follows them and the next step the agent speaks from says it. Each line keeps
- * the time it was first queued, so the age cap still ends the wait.
- */
-export function carryPendingPersonLines(projectDir: string, sessionId: string | null): void {
-  if (!sessionId) return;
-  const path = pendingPersonLinesPath(projectDir, sessionId);
-  if (!path || !existsSync(path)) return;
-  try {
-    const raw = JSON.parse(readFileSync(path, "utf-8")) as { work?: unknown; lines?: unknown; said?: unknown };
-    const now = Date.now();
-    const waiting = (Array.isArray(raw.lines) ? raw.lines : []).filter((entry): entry is PendingPersonLine =>
-      entry !== null && typeof entry === "object" &&
-      typeof (entry as PendingPersonLine).line === "string" &&
-      typeof (entry as PendingPersonLine).at === "number" &&
-      now - (entry as PendingPersonLine).at <= PENDING_PERSON_LINES_MAX_AGE_MS);
-    if (waiting.length === 0) return;
-    const { turn, work } = personTurnAndWork(projectDir);
-    // What this chat already heard belongs to the work it heard it on.
-    const said = raw.work === work && Array.isArray(raw.said)
-      ? raw.said.filter((line): line is string => typeof line === "string")
-      : [];
-    writePendingPersonLines(projectDir, path, work, {
-      lines: waiting.map((entry) => ({ line: entry.line, at: entry.at, turn })),
-      said,
-    });
-  } catch {
-    // A line the person may miss never blocks the turn or creation.
-  }
-}
-
-// Count `lines` as heard in this chat on the selected work, so the engine does
-// not say them again there.
-export function markPersonLinesHeard(projectDir: string, sessionId: string, lines: readonly string[]): void {
-  const path = pendingPersonLinesPath(projectDir, sessionId);
-  if (!path || lines.length === 0) return;
-  const { turn, work } = personTurnAndWork(projectDir);
-  if (work === "none") return;
-  try {
-    const saved = readPendingPersonLines(path, turn, work);
-    const said = [...saved.said.filter((line) => !lines.includes(line)), ...lines].slice(-PERSON_LINES_SAID_MAX);
-    writePendingPersonLines(projectDir, path, work, { lines: saved.lines, said });
-  } catch {
-    /* unrecorded: the engine says it once more */
-  }
-}
-
-// Whether this chat already heard `line` on the selected work.
-export function personLineHeard(projectDir: string, sessionId: string, line: string): boolean {
-  const path = pendingPersonLinesPath(projectDir, sessionId);
-  if (!path || !existsSync(path)) return false;
-  const { turn, work } = personTurnAndWork(projectDir);
-  return readPendingPersonLines(path, turn, work).said.includes(line);
-}
-
-// The same record for a line that stays true across turns (a lock folder a
-// program holds): said once a turn, and again after the person next speaks.
-function turnKeyedPersonLine(projectDir: string, line: string): string {
-  return `${personTurnAndWork(projectDir).turn}\u0000${line}`;
-}
-
-export function personLineHeardThisTurn(projectDir: string, sessionId: string, line: string): boolean {
-  return personLineHeard(projectDir, sessionId, turnKeyedPersonLine(projectDir, line));
-}
-
-export function markPersonLineHeardThisTurn(projectDir: string, sessionId: string, line: string): void {
-  markPersonLinesHeard(projectDir, sessionId, [turnKeyedPersonLine(projectDir, line)]);
-}
-
-// The reason the engine's skip step hands the agent for a stage the person
-// asked to skip where it stands (orchestrate's planChangeDirective). report
-// and the state tool read it back: that skip is the person's, so a stage that
-// must run, or one waiting at its own question, is skipped as they asked.
-export const PERSON_ASKED_SKIP_REASON = "the person asked to skip it";
-
 // What the person asked to leave out of a build (#1342): the `Deferred` items
 // in these traceability.json files, at most ten by id and then a count, or
 // null when there are none or a file cannot be read.
@@ -7300,43 +7296,6 @@ export function writeSessionPidEntry(
   });
 }
 
-function gcSessionPidEntries(
-  projectDir: string,
-  deadlineMs: number,
-  skip: ReadonlySet<number> = new Set(),
-  readIdentity: (pid: number) => ProcessIdentity | null = processIdentityReader(deadlineMs),
-): void {
-  let names: string[];
-  try {
-    names = readdirSync(sessionPidMapDir(projectDir));
-  } catch {
-    return;
-  }
-  for (const name of names) {
-    if (!/^\d+$/.test(name)) continue;
-    if (Date.now() >= deadlineMs) break;
-    const pid = Number.parseInt(name, 10);
-    if (skip.has(pid)) continue;
-    const entry = readSessionPidEntry(projectDir, pid);
-    let stale: boolean;
-    if (!entry || !processIsAlive(pid)) {
-      stale = true;
-    } else if (entry.startTime !== null) {
-      const identity = readIdentity(pid);
-      if (identity === null) continue;
-      stale = identity.startTime !== entry.startTime;
-    } else {
-      stale = false;
-    }
-    if (!stale) continue;
-    try {
-      unlinkSync(join(sessionPidMapDir(projectDir), name));
-    } catch {
-      /* raced with another hook or cleanup */
-    }
-  }
-}
-
 // Map the harness process and each ancestor to the current session. The hook
 // process itself is intentionally excluded because later tool subprocesses are
 // siblings, not descendants, of that short-lived hook.
@@ -7430,12 +7389,8 @@ function hostChatStartFolder(projectDir: string): string | null {
     switch (runtimeHarnessDir(projectDir)) {
       case ".claude": {
         const chat = claudeNamedChat();
-        if (chat === null) return null;
-        const config = process.env.CLAUDE_CONFIG_DIR?.trim() || join(homedir(), ".claude");
-        const record = JSON.parse(readFileSync(join(config, "sessions", `${chat.pid}.json`), "utf-8")) as
-          | { pid?: unknown; sessionId?: unknown; cwd?: unknown }
-          | null;
-        return record?.pid === chat.pid && record.sessionId === chat.session ? absolute(record.cwd) : null;
+        const record = chat === null ? null : claudeChatRecord(chat.pid, chat.session);
+        return record === null ? null : absolute(record.cwd);
       }
       case ".codex": {
         const thread = validSessionId(process.env.CODEX_THREAD_ID);
@@ -7544,7 +7499,7 @@ export function enterHookWorkflow(
 // This conversation has not joined the selected record, or participation cannot
 // be decided. A selection with no record (a cold workspace) has not failed to
 // join one: there is nothing to protect.
-function conversationHasNotJoined(workflow: ReturnType<typeof enterHookWorkflow>): boolean {
+export function conversationHasNotJoined(workflow: ReturnType<typeof enterHookWorkflow>): boolean {
   if (workflow.selection === null) return true;
   if (workflow.selection.intent !== null) return workflow.participation !== "participant";
   // Bound to no record because the record it found was not joined: still outside
@@ -7816,8 +7771,8 @@ export function clearSessionIntentSwitch(projectDir: string): void {
 // has no session_id, so it cannot re-stamp the live session's record on its own.
 // This marker is the bridge: the hook writes it on EVERY fire (so it always names
 // the live conversation), and the switch tool reads it to learn which session to
-// re-stamp. Lives beside the per-session records under `aidlc/.aidlc-sessions/`
-// (gitignored — dot-gitignore `aidlc/.aidlc-sessions/`): per-user runtime state.
+// re-stamp. Lives beside the per-session records under `aidlc/.aidlc-engine/sessions/`
+// (kept out of git by the engine folder's .gitignore): per-user runtime state.
 export const CURRENT_SESSION_FILE = ".current-session";
 
 function currentSessionPath(projectDir: string): string {
@@ -7944,21 +7899,20 @@ export function registerIntentRecord(
   sessionId?: string,
   request?: string,
   reposNamed = false,
+  keepInRecord = false,
 ): void {
-  appendIntentToRegistry(
-    projectDir,
-    {
-      uuid: minted.uuid,
-      slug: minted.slug,
-      dirName: minted.dirName,
-      scope,
-      repos: repos && repos.length > 0 ? repos : undefined,
-      ...(reposNamed && repos && repos.length > 0 ? { repos_named: true as const } : {}),
-      status: "in-flight",
-      ...(request ? { request } : {}),
-    },
-    minted.space,
-  );
+  const entry: IntentRegistryEntry = {
+    uuid: minted.uuid,
+    slug: minted.slug,
+    dirName: minted.dirName,
+    scope,
+    repos: repos && repos.length > 0 ? repos : undefined,
+    ...(reposNamed && repos && repos.length > 0 ? { repos_named: true as const } : {}),
+    status: "in-flight",
+    ...(request ? { request } : {}),
+  };
+  if (keepInRecord) keepIntentEntryInRecord(projectDir, entry, minted.space);
+  else appendIntentToRegistry(projectDir, entry, minted.space);
   if (selectIntentForSession(projectDir, minted.dirName, minted.space, sessionId)) return;
   leaveCreationReceipt(minted.recordDir, minted.uuid);
 }
@@ -8992,7 +8946,7 @@ export function steeringTokenKeyPathFor(projectDir: string, statePath: string): 
       ? join(record, LEGACY_SESSION_STEERING_TOKEN_KEY_FILE)
       : join(storage, STEERING_TOKEN_KEY_FILE);
   }
-  return join(projectDir, "aidlc", ".aidlc-sessions", LEGACY_SESSION_STEERING_TOKEN_KEY_FILE);
+  return join(sessionsDir(projectDir), LEGACY_SESSION_STEERING_TOKEN_KEY_FILE);
 }
 
 /** The key encoded in a key file's text, or null when it is not a well-formed key. */
@@ -9302,7 +9256,7 @@ function readActiveDirectiveMarkerSnapshot(path: string): {
   }
 }
 
-function transactActiveDirective<T>(
+export function transactActiveDirective<T>(
   projectDir: string,
   update: (
     marker: ActiveDirectiveMarker | null,
@@ -10104,15 +10058,18 @@ export function codeGenerationIsTheStep(issuedStage: string, currentStage: strin
     normalizeStageName(currentStage) === "code-generation";
 }
 
-// The Code Generation step the engine issued last for this work, even when a
-// state write since then made it out of date: the write retired the step, not
-// the work it named. Only a Code Generation step of the current intent; null
-// for any other.
-export function readIssuedDirectiveMarker(projectDir: string): ActiveDirectiveMarker | null {
+// The step the engine issued last for this work, even when a state write since
+// then made it out of date: the write retired the step, not the work it named.
+// Only a step of the current intent, at `stage` (Code Generation unless named;
+// null takes a step at any stage); null for any other.
+export function readIssuedDirectiveMarker(
+  projectDir: string,
+  stage: string | null = "code-generation",
+): ActiveDirectiveMarker | null {
   try {
     const target = resolveActiveDirectiveTarget(projectDir);
     const marker = readActiveDirectiveMarkerRaw(target.markerPath);
-    return marker?.stage === "code-generation" && (marker.intent_uuid ?? null) === target.intentUuid
+    return marker && (stage === null || marker.stage === stage) && (marker.intent_uuid ?? null) === target.intentUuid
       ? marker : null;
   } catch {
     return null;
@@ -10123,13 +10080,7 @@ export function readIssuedDirectiveMarker(projectDir: string): ActiveDirectiveMa
 // (`--single`) run of `stage`, even when a state write since then made it out
 // of date.
 export function issuedStepIsIsolatedRun(projectDir: string, stage: string): boolean {
-  try {
-    const target = resolveActiveDirectiveTarget(projectDir);
-    const marker = readActiveDirectiveMarkerRaw(target.markerPath);
-    return marker?.stage === stage && marker.single === true && (marker.intent_uuid ?? null) === target.intentUuid;
-  } catch {
-    return false;
-  }
+  return readIssuedDirectiveMarker(projectDir, stage)?.single === true;
 }
 
 // Read the shared/sessionless resume wait under the active-directive lock. The
@@ -10187,7 +10138,7 @@ export function normalizeGuardRecoveryText(text: string): string {
   return text.replace(/\s+/g, " ").trim();
 }
 
-function guardRecoveryTextSha256(text: string): string | null {
+export function guardRecoveryTextSha256(text: string): string | null {
   const normalized = normalizeGuardRecoveryText(text);
   return normalized.length === 0 ? null : contentSha256(normalized);
 }
@@ -11235,7 +11186,8 @@ function copilotGuardRestartPrintHashes(
       (parseStateStageSuffixes(stateContent).get(operation.stage) ?? mapping.stages[operation.stage]) !== "EXECUTE"
     ) return [];
     const direction = targetIndex === currentIndex ? "redo" : "backward";
-    return ["aidlc engine jump", `bun ${runtimeHarnessDir()}/tools/aidlc-jump.ts`].map(
+    // The jump tool's line in either spelling of a copy launch (aidlcToolInvocation prints the one with its options).
+    return [...new Set(["aidlc engine jump", `bun ${runtimeHarnessDir()}/tools/aidlc-jump.ts`, aidlcToolInvocation("jump")])].map(
       (invocation) => contentSha256(JSON.stringify(withPersonsWordsFirst({
         kind: "print",
         message: `Run \`${invocation} execute --target ${operation.stage} --direction ${direction} --scope ${scopeArg(scope)}\` to perform the jump, then re-run \`next\` to continue from the jump target.`,
@@ -11765,10 +11717,48 @@ export const BLOCKING_SENSOR_BOUNDARY_EVENTS: ReadonlySet<string> = new Set([
 // label a reply recorded for several questions names), or its number on the
 // decision's own Options. The override's authorization and the review attempt
 // floor both read this one pairing.
+//
+// In solo work built Unit by Unit with checkpoints (the walk aidlc-state.ts
+// unitCheckpointChecksApply names; the state is given), the refusal itself
+// puts the question to the person, so their reply may come before the agent
+// records it: a reply after the refusal's own fire (the stage's latest
+// blocking result the gate refuses on before the question, with no boundary
+// between) backs the pick too, when nothing spent that reply and nothing else
+// was asked or answered between it and the question. Read from the order of
+// the rows, never the words.
 export function blockingSensorPicks(
   rows: ReadonlyArray<AuditShardEvent>,
   slug: string,
+  // Filled with each pick's Unit, when given: its answer's, or the question's it answers.
+  units?: Map<AuditShardEvent, string | null>,
+  // Filled with the question each pick answers, when given.
+  questions?: Map<AuditShardEvent, AuditShardEvent>,
+  stateContent: string | null = null,
 ): Map<AuditShardEvent, (typeof BLOCKING_SENSOR_OVERRIDE_OPTIONS)[number]> {
+  const walk = stateContent !== null && constructionCheckpointsApply(stateContent) &&
+    getField(stateContent, "Construction Iteration") === "unit-major";
+  const blocking = new Set(walk
+    ? (findStageBySlug(slug)?.sensors_applicable ?? []).flatMap((sensor) =>
+      sensor.fire_on === "gate" && sensor.default_severity === "blocking" ? [sensor.id] : []
+    )
+    : []);
+  // The fire whose refusal put the check's question, for a pick of `unit` (any Unit's when none is named):
+  // every result a blocking check refuses on (the gate's account of a check that gave no verified pass).
+  const refuses = (row: AuditShardEvent): boolean =>
+    row.event === "SENSOR_FAILED" || row.event === "SENSOR_COULD_NOT_RUN" || row.event === "SENSOR_BUDGET_OVERRIDE" ||
+    (row.event === "SENSOR_PASSED" && auditBlockField(row.block, "Note") !== null);
+  const refusalFire = (decision: AuditShardEvent, unit: string | null): AuditShardEvent | undefined => {
+    const before = rows.filter((row) => row.shard === decision.shard && row.pos < decision.pos);
+    const fire = before.filter((row) =>
+      refuses(row) &&
+      auditBlockField(row.block, "Stage slug") === slug && blocking.has(auditBlockField(row.block, "Sensor ID") ?? "") &&
+      (unit === null || auditBlockField(row.block, "Unit") === unit)
+    ).reduce<AuditShardEvent | undefined>((latest, row) => (latest === undefined || row.pos > latest.pos ? row : latest), undefined);
+    if (fire === undefined) return undefined;
+    return before.some((row) =>
+      BLOCKING_SENSOR_BOUNDARY_EVENTS.has(row.event) && auditBlockField(row.block, "Stage") === slug && row.pos > fire.pos
+    ) ? undefined : fire;
+  };
   const picks = new Map<AuditShardEvent, (typeof BLOCKING_SENSOR_OVERRIDE_OPTIONS)[number]>();
   // Each clone's shard keeps its own append order, so a teammate's question in
   // another shard never takes the place of the one this answer closes.
@@ -11815,13 +11805,27 @@ export function blockingSensorPicks(
     ) continue;
     const offered = optionsList(auditBlockField(decision.block, "Options"));
     if (!BLOCKING_SENSOR_OVERRIDE_OPTIONS.every((option) => offered.includes(option))) continue;
+    const fire = walk
+      ? refusalFire(decision, auditBlockField(row.block, "Unit") ?? auditBlockField(decision.block, "Unit"))
+      : undefined;
+    // A row that spent the reply (MESSAGE_SPENDING_EVENTS), or another question or answer, between the
+    // reply and the question took the reply for itself.
+    const answeredElse = (turn: AuditShardEvent): boolean => rows.some((other) =>
+      (other.event === "DECISION_RECORDED" || other.event === "QUESTION_ANSWERED" || MESSAGE_SPENDING_EVENTS.has(other.event)) &&
+      other.shard === turn.shard && other.pos > turn.pos && other.pos < decision.pos
+    );
     if (!rows.some((turn) =>
-      turn.event === "HUMAN_TURN" && turn.shard === row.shard && turn.pos > decision.pos && turn.pos < row.pos
+      turn.event === "HUMAN_TURN" && turn.shard === row.shard && turn.pos < row.pos &&
+      (turn.pos > decision.pos || (fire !== undefined && turn.pos > fire.pos && !answeredElse(turn)))
     )) continue;
     const numbered = /^(\d+)[.)]?$/.exec(details);
     const named = numbered ? offered[Number(numbered[1]) - 1] : checkLabel(details);
     const choice = BLOCKING_SENSOR_OVERRIDE_OPTIONS.find((option) => option === named);
-    if (choice !== undefined) picks.set(row, choice);
+    if (choice !== undefined) {
+      picks.set(row, choice);
+      units?.set(row, auditBlockField(row.block, "Unit") ?? auditBlockField(decision.block, "Unit"));
+      questions?.set(row, decision);
+    }
   }
   return picks;
 }
@@ -11897,6 +11901,8 @@ type SensorFixStage = Parameters<typeof producesArtifactUnit>[0] & Pick<StageEnt
 export function blockingSensorFixes(
   rows: ReadonlyArray<AuditShardEvent>,
   stage: SensorFixStage,
+  // The workflow's state, which says where a pick reads as blockingSensorPicks says.
+  stateContent: string | null = null,
 ): Map<AuditShardEvent, ReadonlySet<string> | null> {
   const blocking = new Set((stage.sensors_applicable ?? []).flatMap((sensor) =>
     sensor.fire_on === "gate" && sensor.default_severity === "blocking" ? [sensor.id] : []
@@ -11905,7 +11911,8 @@ export function blockingSensorFixes(
     const units = new Set<string>();
     const before = rows.filter((row) => attemptEventDefinitelyBefore(row, pick));
     for (const result of latestSensorResults(before, stage.slug).values()) {
-      if (result.kind !== "failed" || !blocking.has(result.id)) continue;
+      // A Unit's checkpoint fires name the Unit; the stage gate's name none.
+      if (result.kind !== "failed" || !blocking.has(result.id) || result.unit !== null) continue;
       // The gate fires on every declared output, so the matcher over all of
       // them names the owner; only a codekb stage reads the recorded
       // repositories, and none is per Unit.
@@ -11916,9 +11923,10 @@ export function blockingSensorFixes(
     return units.size > 0 ? units : null;
   };
   const fixes = new Map<AuditShardEvent, ReadonlySet<string> | null>();
-  for (const [row, choice] of blockingSensorPicks(rows, stage.slug)) {
+  const pickUnits = new Map<AuditShardEvent, string | null>();
+  for (const [row, choice] of blockingSensorPicks(rows, stage.slug, pickUnits, undefined, stateContent)) {
     if (choice !== BLOCKING_SENSOR_OVERRIDE_OPTIONS[0]) continue;
-    const unit = auditBlockField(row.block, "Unit");
+    const unit = pickUnits.get(row) ?? null;
     fixes.set(row, unit ? new Set([unit]) : failedUnits(row));
   }
   return fixes;
@@ -11946,20 +11954,81 @@ function auditEventIsAfter(later: AuditShardEvent, earlier: AuditShardEvent): bo
 // back, and nothing was asked or answered on the stage since. The state tool
 // accepts an override report on this test, and `next` names that report while
 // it holds, so the two never disagree about a pick.
-export function hasBlockingSensorOverrideAuthorization(projectDir: string, slug: string): boolean {
+//
+// In solo work built Unit by Unit with checkpoints, a pick made at a Unit's
+// checkpoint names that Unit (its answer, or the check's question it answers):
+// it stands for that Unit's checkpoint only (`unit`), until a verification
+// carries it, or the Unit is approved, sent back or started again, and never
+// for the stage's own gate over every Unit. Everywhere else a pick reads as it
+// always has.
+export function hasBlockingSensorOverrideAuthorization(
+  projectDir: string,
+  slug: string,
+  unit: string | null = null,
+): boolean {
   const rows = readAuditShardEvents(projectDir);
+  let stateContent: string | null = null;
+  try {
+    stateContent = readStateFile(projectDir);
+  } catch {
+    stateContent = null;
+  }
+  // Solo work built Unit by Unit with checkpoints is where a pick can be made at a Unit's checkpoint.
+  const unitPicks = unit !== null || (stateContent !== null && constructionCheckpointsApply(stateContent) &&
+    getField(stateContent, "Construction Iteration") === "unit-major");
+  const unitOf = (row: AuditShardEvent): string | null => auditBlockField(row.block, "Unit");
   const stageRows = rows.filter((row) => {
     const workflow = auditBlockField(row.block, "Workflow");
     return auditBlockField(row.block, "Stage") === slug &&
       !workflow?.startsWith("single-stage:");
   });
-  const boundaries = stageRows.filter((row) => BLOCKING_SENSOR_BOUNDARY_EVENTS.has(row.event));
-  const interactions = stageRows.filter((row) =>
-    row.event === "DECISION_RECORDED" ||
-    row.event === "QUESTION_ANSWERED"
+  // A verification that verified with an Override spent the pick it used,
+  // whichever Unit it named; one whose project check failed leaves the pick
+  // standing for the same findings (the state tool holds it to them). A
+  // Unit's approval and its Request Changes (the checkpoint's GATE_ rows carry
+  // the Unit), and its stage started again, end a pick made at its checkpoint.
+  const spent = (row: AuditShardEvent): boolean =>
+    row.event === "CHECKPOINT_VERIFICATION_RECORDED" && auditBlockField(row.block, "Blocking Sensor Override") === "true" &&
+    auditBlockField(row.block, "Verified") === "true";
+  const boundaries = [
+    ...stageRows.filter((row) => BLOCKING_SENSOR_BOUNDARY_EVENTS.has(row.event)),
+    ...(unitPicks ? rows.filter(spent) : []),
+    ...(unit !== null
+      ? rows.filter((row) => unitOf(row) === unit && (
+        row.event === "GATE_APPROVED" || row.event === "GATE_REJECTED" ||
+        (row.event === "UNIT_STARTED" && auditBlockField(row.block, "Stage") === slug)
+      ))
+      : []),
+  ];
+  // At a Unit's checkpoint, and at the stage gate the engine settles itself
+  // after them, the agent re-logging the check's question, or an answer to it
+  // that is no Fix pick of the person's (the Override recorded again, with
+  // --unit or without, or with no new reply), is no new decision: it does not
+  // spend the pick, so the person's Override is never refused into asking
+  // again. A Fix pick, or any answer to another question, still does.
+  const pickUnits = new Map<AuditShardEvent, string | null>();
+  const picks = blockingSensorPicks(rows, slug, pickUnits, undefined, stateContent);
+  const asksCheck = (row: AuditShardEvent | undefined): boolean =>
+    row !== undefined && row.event === "DECISION_RECORDED" &&
+    auditBlockField(row.block, "Decision") === BLOCKING_SENSOR_OVERRIDE_DECISION;
+  // An answer to the check's own question (the stage's latest question in its shard).
+  const answersCheck = (row: AuditShardEvent): boolean => asksCheck(stageRows.filter((other) =>
+    other.event === "DECISION_RECORDED" && other.shard === row.shard && other.pos < row.pos
+  ).at(-1));
+  const relogged = (row: AuditShardEvent): boolean => unitPicks && (
+    asksCheck(row) ||
+    (row.event === "QUESTION_ANSWERED" && answersCheck(row) && picks.get(row) !== BLOCKING_SENSOR_OVERRIDE_OPTIONS[0])
   );
-  for (const [answer, choice] of blockingSensorPicks(rows, slug)) {
+  const interactions = stageRows.filter((row) =>
+    (row.event === "DECISION_RECORDED" || row.event === "QUESTION_ANSWERED") &&
+    (unit === null || unitOf(row) === null || unitOf(row) === unit) && !relogged(row)
+  );
+  for (const [answer, choice] of picks) {
     if (choice !== BLOCKING_SENSOR_OVERRIDE_CHOICE) continue;
+    // At a Unit's checkpoint a pick that names no Unit is the Unit's too (the
+    // agent left --unit off); at the stage gate it must name none.
+    const pickUnit = pickUnits.get(answer) ?? null;
+    if (unitPicks && pickUnit !== unit && !(unit !== null && pickUnit === null)) continue;
     if (!boundaries.every((boundary) => auditEventIsAfter(answer, boundary))) {
       continue;
     }
@@ -11981,7 +12050,7 @@ export function blockingSensorOverrideReport(slug: string, result: "awaiting-app
     `--override-blocking-sensors --user-input "${BLOCKING_SENSOR_OVERRIDE_CHOICE}"`;
 }
 
-const GATE_RESOLUTION_EVENTS = new Set([
+export const GATE_RESOLUTION_EVENTS = new Set([
   "GATE_APPROVED",
   "GATE_REJECTED",
   "QUESTION_ANSWERED",
@@ -12008,8 +12077,8 @@ export const MESSAGE_SPENDING_EVENTS: ReadonlySet<string> = new Set([
   // A routing answer sends the words before it to the work they named.
   "REQUEST_ROUTED",
 ]);
-// A question box that came back with nothing picked: Codex returns exactly
-// {"answers":{}} when its box runs out unattended. Nobody answered.
+// A box that ran out, nobody answering: Codex's {"answers":{}}, or Claude
+// Code's with afkTimeoutMs; a person's empty Submit has none.
 export function emptyPickerResult(toolResponse: unknown): boolean {
   let response = toolResponse;
   if (typeof response === "string") {
@@ -12017,7 +12086,7 @@ export function emptyPickerResult(toolResponse: unknown): boolean {
   }
   if (response === null || typeof response !== "object" || Array.isArray(response)) return false;
   const keys = Object.keys(response);
-  if (keys.length !== 1 || keys[0] !== "answers") return false;
+  if (keys.length > 1 && !keys.includes("afkTimeoutMs")) return false;
   const answers = (response as Record<string, unknown>).answers;
   return answers !== null && typeof answers === "object" && !Array.isArray(answers) &&
     Object.keys(answers).length === 0;
@@ -12087,19 +12156,19 @@ export function auditMark(projectDir: string): AuditMark {
   return {
     shard: projectRelativePath(projectDir, shardPath),
     offset: existsSync(shardPath) ? statSync(shardPath).size : 0,
+    at: isoTimestamp(),
   };
 }
 
 // The person replied after the mark: a human turn that is more than a command
-// to AIDLC (isReplyTurn) is on record after it. A decision on an open question
-// needs this; presence for what a command asks for does not. A trail that
-// cannot be read, or a mark from another shard, proves no reply.
-export function personRepliedAfter(projectDir: string, mark: AuditMark): boolean {
+// to AIDLC (isReplyTurn) is on record after it, in this checkout's record of
+// the work (replyTurnsAfter). A decision on an open question needs this;
+// presence for what a command asks for does not. A trail that cannot be read
+// proves no reply. `shownAt`: as replyTurnsAfter takes it.
+export function personRepliedAfter(projectDir: string, mark: AuditMark, shownAt?: string): boolean {
   try {
-    const shardPath = auditFilePath(projectDir);
-    if (projectRelativePath(projectDir, shardPath) !== mark.shard) return false;
-    const after = readAppendOnlyFileNoFollowOrThrow(shardPath, "audit shard").subarray(mark.offset).toString("utf-8");
-    return auditShardBlocks(after).some((block) => isReplyTurn({ event: auditBlockField(block, "Event") ?? "", block }));
+    const reply = (block: string) => isReplyTurn({ event: auditBlockField(block, "Event") ?? "", block });
+    return replyTurnsAfter(projectDir, mark, reply, shownAt).length > 0;
   } catch {
     return false;
   }
@@ -12125,14 +12194,11 @@ export function rowsAfterMark(projectDir: string, mark: AuditMark): ((row: Audit
 
 // Their replies after the mark, as personRepliedAfter counts them, oldest
 // first: the message each turn names (null when it names none) and its time.
-// Empty when there is none, or the mark is another shard's.
+// Empty when there is none.
 export function repliesAfter(projectDir: string, mark: AuditMark): Array<{ messageId: string | null; at: string }> {
   try {
-    const shardPath = auditFilePath(projectDir);
-    if (projectRelativePath(projectDir, shardPath) !== mark.shard) return [];
-    const after = readAppendOnlyFileNoFollowOrThrow(shardPath, "audit shard").subarray(mark.offset).toString("utf-8");
-    return auditShardBlocks(after)
-      .filter((block) => isReplyTurn({ event: auditBlockField(block, "Event") ?? "", block }))
+    const reply = (block: string) => isReplyTurn({ event: auditBlockField(block, "Event") ?? "", block });
+    return replyTurnsAfter(projectDir, mark, reply)
       .map((block) => ({ messageId: auditBlockField(block, "Message Id"), at: auditBlockField(block, "Timestamp") ?? "" }));
   } catch {
     return [];
@@ -12244,7 +12310,7 @@ function projectTypeTurnOnRecord(projectDir: string): boolean {
   if (personTurnStands(projectDir, "plain", { replies: true })) return true;
   try {
     const after = readAppendOnlyFileNoFollowOrThrow(auditFilePath(projectDir), "audit shard").subarray(asked.offset).toString("utf-8");
-    return auditShardBlocks(after).some((block) => isRequestTurn({ event: auditBlockField(block, "Event") ?? "", block }));
+    return auditShardTurnBlocks(after).some((block) => isRequestTurn({ event: auditBlockField(block, "Event") ?? "", block }));
   } catch {
     return false;
   }
@@ -12289,7 +12355,7 @@ function engineAskPassedOver(projectDir: string, name: string): boolean {
     const shardPath = auditFilePath(projectDir);
     if (projectRelativePath(projectDir, shardPath) !== asked.shard) return false;
     const after = readAppendOnlyFileNoFollowOrThrow(shardPath, "audit shard").subarray(asked.offset).toString("utf-8");
-    return auditShardBlocks(after).some((block) => isRequestTurn({ event: auditBlockField(block, "Event") ?? "", block }));
+    return auditShardTurnBlocks(after).some((block) => isRequestTurn({ event: auditBlockField(block, "Event") ?? "", block }));
   } catch {
     return false;
   }
@@ -12332,8 +12398,9 @@ export function humanTurnState(
   for (let t = 0; t < texts.length; t++) {
     const s = texts[t].shardIndex;
     const blocks = auditShardBlocks(texts[t].content);
+    const withdrawn = withdrawnTurnPositions(blocks);
     for (let i = 0; i < blocks.length; i++) {
-      if (copied[t].has(i)) continue;
+      if (copied[t].has(i) || withdrawn.has(i)) continue;
       const ev = auditBlockField(blocks[i], "Event");
       if (!ev) continue;
       // A host's own turn (HOST_TURN) is neither a person's turn nor a decision:
@@ -12584,8 +12651,8 @@ export function constructionSkeletonOn(stateContent: string): boolean {
 
 // Team Units wait on the walking skeleton, the first DAG Unit built on main,
 // when the scope runs one and the work has not recorded `Skeleton Stance: off`.
-// Unrecorded keeps the scope's answer: the stance is recorded only at the first
-// Construction stage, after claims could already open.
+// Unrecorded keeps the scope's answer only while the team has given none of its
+// own: one it gave is read first (teamSkeletonAnswerUnread, aidlc-orchestrate.ts).
 export function teamSkeletonOn(stateContent: string): boolean {
   return getField(stateContent, "Skeleton Stance") !== "off" &&
     loadScopeMetadata()[getField(stateContent, "Scope") ?? ""]?.skeleton === true;
@@ -12809,10 +12876,6 @@ export const LEARNINGS_SELECTIONS_DIR = `${ENGINE_DIR}/learnings`;
  *  file. The plan-approval guard and every adapter that mirrors it read this. */
 export const ENGINE_TEXT_DIRS: readonly string[] = [ANSWER_TEXT_DIR, LEARNINGS_SELECTIONS_DIR];
 
-/** The project folder where a person's request for `next --request-file` is
- *  written, so the words reach the engine without passing through any shell.
- *  The engine reads only a plain file directly inside it. */
-export const REQUEST_TEXT_DIR = "aidlc/.aidlc-request-text";
 
 /**
  * Read one answer text file the agent wrote, then remove it. The path is
@@ -12991,12 +13054,6 @@ export function constructionPolicyChangeAllowed(projectDir: string, field: strin
     return false;
   }
 }
-
-export const CONSTRUCTION_POLICY_RECOVERY =
-  "When the person asks for this Construction change, run aidlc-state.ts set-construction-checkpoints, " +
-  "set-construction-execution, or set-construction-iteration with the value they asked for and --message <id>, " +
-  "the id of the message they asked in, then say its notice line to them. Do not ask them to confirm it, and " +
-  "never change it on your own.";
 
 // --- Consolidated-summary confirmation evidence ---
 //
@@ -14210,20 +14267,6 @@ export function isSummaryConfirmationChoice(text: string | undefined): boolean {
 }
 
 /** A decision whose offered options are the summary's two choices. */
-/**
- * The choices a question's Options field (or the `--options` it was logged
- * with, its `--option` choices joined in) lists, in order and trimmed. A list that starts with `|` separates
- * its choices with `|`, so a choice may hold a comma ("|Refuse it, with a
- * message|Save it as Untitled"); any other list is split on commas, as every
- * list was written before, and a `|` inside it is part of its choice ("Use
- * string | null"). Empty pieces are kept for the callers that number them; the
- * one owner of the grammar.
- */
-export function optionsList(text: string | null | undefined): string[] {
-  const value = (text ?? "").trimStart();
-  return (value.startsWith("|") ? value.slice(1).split("|") : value.split(",")).map((option) => option.trim());
-}
-
 export function isSummaryConfirmationOptions(options: string | undefined): boolean {
   if (options === undefined) return false;
   const offered = optionsList(options).filter(Boolean);
@@ -14307,11 +14350,12 @@ type UnsavedReason = keyof typeof UNSAVED_REASONS;
 function unsavedOutputsMessage(
   slug: string,
   unsaved: ReadonlyArray<{ artifact: string; reason: UnsavedReason }>,
+  saveStep: (save: string) => string,
 ): string {
   if (unsaved.length === 1) {
     return `Refusing to continue "${slug}": this stage's output document ${unsaved[0].artifact} ` +
-      `${UNSAVED_REASONS[unsaved[0].reason].one}. Save the document again, so its write descends from the current ` +
-      "confirmation, then continue.";
+      `${UNSAVED_REASONS[unsaved[0].reason].one}. ` +
+      saveStep("Save the document again, so its write descends from the current confirmation, then continue.");
   }
   const reasons = new Set(unsaved.map((entry) => entry.reason));
   const names = reasons.size === 1
@@ -14321,8 +14365,8 @@ function unsavedOutputsMessage(
   const why = reasons.size === 1
     ? UNSAVED_REASONS[unsaved[0].reason].many
     : "were not saved under the current confirmation";
-  return `Refusing to continue "${slug}": this stage's output documents ${list} ${why}. Save each ` +
-    "of them again, so each write descends from the current confirmation, then continue.";
+  return `Refusing to continue "${slug}": this stage's output documents ${list} ${why}. ` +
+    saveStep("Save each of them again, so each write descends from the current confirmation, then continue.");
 }
 
 export function checkSummaryConfirmationEvidence(
@@ -14341,6 +14385,17 @@ export function checkSummaryConfirmationEvidence(
     confirmationOnly?: boolean;
   } = {},
 ): SummaryConfirmationEvidence {
+  // Where no hook ever ran here, a save makes no write, so saving again would
+  // loop: the step is the hooks-off way back, under the same test the presence
+  // refusal uses (unattendedHumanPresenceHint). Anywhere else, the save.
+  const saveStep = (save: string): string => {
+    try {
+      if (!hooksNeverRanHere(projectDir) || personAtOwnTerminal(projectDir)) return save;
+      return hooksOffAgentStep(projectDir) ?? save;
+    } catch {
+      return save;
+    }
+  };
   const failure = (
     code: string,
     message: string,
@@ -14659,25 +14714,28 @@ export function checkSummaryConfirmationEvidence(
     }
 
     const hashScope = auditBlockField(receipt.block, "Hash Scope");
+    const confirm = summaryConfirmationCommands({
+      stage: stage.slug,
+      unit: workflow === undefined ? question.unit : null,
+      questionsFile: questionRelative,
+      single: workflow !== undefined,
+    });
+    const report = (...args: string[]) => renderEngineInvocation({ route: "orchestrate", args: ["report", ...args] });
     const recovery = workflow === undefined
       ? (
         "First repair the questions file: reset the existing consolidated-summary " +
         "`[Answer]:` tag to blank and remove or repair every invalid or duplicate " +
         "post-summary section named by the validation error. Only then re-present the " +
         "consolidated summary and record a fresh confirmation with " +
-        `\`aidlc-log.ts decision --checkpoint summary-confirmation --stage "${stage.slug}" ` +
-        `${question.unit ? `--unit "${question.unit}" ` : ""}` +
-        "--questions-file \"<path>\" --decision \"Does this all look correct?\"`; " +
+        `\`${confirm.decision}\`; ` +
         "end the turn, wait for the human's response, update the recorded answer, then run " +
-        `\`aidlc-log.ts answer --checkpoint summary-confirmation --stage "${stage.slug}" ` +
-        `${question.unit ? `--unit "${question.unit}" ` : ""}` +
-        "--questions-file \"<path>\" --details \"Looks correct\"`. Re-save each generated " +
+        `\`${confirm.answer}\`. Re-save each generated ` +
         "artifact, rerun the section-12a reviewer when this stage declares one, then retry " +
         "the stage completion command. If a completion gate is already open or a terminal " +
         "section-12a receipt freezes artifact writes, instead present Request Changes and " +
         "end the turn. After a fresh human turn choosing it, run " +
-        `\`aidlc-orchestrate.ts report --stage "${stage.slug}" --result rejected ` +
-        "--user-input \"Request Changes\" --reason '<requested changes>'`; then revise and re-confirm the summary, " +
+        `\`${report("--stage", stage.slug, "--result", "rejected", "--user-input", "Request Changes", "--reason", "<requested changes>")}\`; ` +
+        "then revise and re-confirm the summary, " +
         "re-save the artifacts, rerun the reviewer, and report `--result revised`."
       )
       : (
@@ -14685,14 +14743,11 @@ export function checkSummaryConfirmationEvidence(
         "`[Answer]:` tag to blank and remove or repair every invalid or duplicate " +
         "post-summary section named by the validation error. Only then re-present the " +
         "consolidated summary in the isolated run and record a fresh confirmation with " +
-        `\`aidlc-log.ts decision --checkpoint summary-confirmation --stage "${stage.slug}" ` +
-        "--questions-file \"<path>\" --single --decision \"Does this all look correct?\"`; " +
+        `\`${confirm.decision}\`; ` +
         "end the turn, wait for the human's response, update the recorded answer, then run " +
-        `\`aidlc-log.ts answer --checkpoint summary-confirmation --stage "${stage.slug}" ` +
-        "--questions-file \"<path>\" --single --details \"Looks correct\"`. Regenerate or " +
+        `\`${confirm.answer}\`. Regenerate or ` +
         "re-save each generated artifact, rerun the section-12a reviewer when this stage " +
-        "declares one, then run `aidlc-orchestrate.ts report --single " +
-        `--stage "${stage.slug}" --result completed\`.`
+        `declares one, then run \`${report("--single", "--stage", stage.slug, "--result", "completed")}\`.`
       );
     if (
       hashScope !== null &&
@@ -14906,14 +14961,14 @@ export function checkSummaryConfirmationEvidence(
         return failure(
           "SUMMARY_ARTIFACT_ORDER_INVALID",
           `Refusing to continue "${stage.slug}": this stage's output document ` +
-            `${artifact} was not saved after the confirmed answers. Save the ` +
-            "document after confirmation, then continue.",
+            `${artifact} was not saved after the confirmed answers. ` +
+            saveStep("Save the document after confirmation, then continue."),
           "stale",
         );
       }
     }
     if (unsaved.length > 0) {
-      return failure("SUMMARY_ARTIFACT_UNAUTHORIZED", unsavedOutputsMessage(stage.slug, unsaved), "stale");
+      return failure("SUMMARY_ARTIFACT_UNAUTHORIZED", unsavedOutputsMessage(stage.slug, unsaved, saveStep), "stale");
     }
   }
 
@@ -14941,93 +14996,6 @@ export const DOCTOR_RUN_AUDIT_EVENTS: ReadonlySet<string> = new Set(["GUARDRAIL_
 export function rejectionIsFreshAttempt(block: string): boolean {
   const reopen = auditBlockField(block, "Reopen");
   return reopen !== null && reopen !== "change";
-}
-
-// The audit events that close a DECISION_RECORDED. `aidlc-log answer` answers
-// an ordinary question with QUESTION_ANSWERED, but a Consolidated Summary
-// Confirmation, an approved verification command, an approved construction
-// policy and a Plan Approval recorded through `aidlc-log answer --checkpoint
-// plan-approval` (the legacy Kiro IDE picker path; the engine-asked flow logs
-// no DECISION_RECORDED) are each opened by DECISION_RECORDED and approved with
-// their own event. Request Changes uses QUESTION_ANSWERED for verification,
-// policy and plan approval; summary confirmation keeps its own event.
-// Each of these closes whichever decision is open.
-export const DECISION_CLOSING_EVENTS: ReadonlySet<string> = new Set([
-  "QUESTION_ANSWERED",
-  "SUMMARY_CONFIRMATION_RECORDED",
-  "VERIFICATION_COMMAND_RECORDED",
-  "CONSTRUCTION_POLICY_RECORDED",
-  "PLAN_APPROVAL_RECORDED",
-]);
-
-// Two checkpoints are answered by a gate row instead: `bolt swarm-checkpoint
-// --action ask` opens "Swarm Batch Approval" and `approve`/`reject` close it
-// with GATE_APPROVED / GATE_REJECTED (Checkpoint: swarm-batch, same Batch
-// number); `bolt checkpoint --action ask` opens "Construction Unit Approval"
-// and closes it the same way (Checkpoint: construction-unit or
-// walking-skeleton, same Unit and Kind). GATE_APPROVED / GATE_REJECTED also end
-// ordinary stage gates and other Units' checkpoints, so a gate row closes a
-// decision only when it belongs to that decision's own checkpoint and matches
-// the Fingerprint of the evidence presented, when recorded.
-export const GATE_ANSWERED_DECISION_CHECKPOINTS: Readonly<
-  Record<string, { readonly gateCheckpoints: readonly string[]; readonly key: string }>
-> = {
-  "Swarm Batch Approval": { gateCheckpoints: ["swarm-batch"], key: "Batch number" },
-  "Construction Unit Approval": {
-    gateCheckpoints: ["construction-unit", "walking-skeleton"],
-    key: "Unit",
-  },
-};
-export const DECISION_GATE_ANSWER_EVENTS: ReadonlySet<string> = new Set([
-  "GATE_APPROVED",
-  "GATE_REJECTED",
-]);
-// Every event a decision/answer reader must look at.
-export const DECISION_PAIRING_EVENTS: ReadonlySet<string> = new Set([
-  "DECISION_RECORDED",
-  ...DECISION_CLOSING_EVENTS,
-  ...DECISION_GATE_ANSWER_EVENTS,
-]);
-
-// True when `event` (with audit block `eventBlock`) answers the open decision
-// `openDecision` (its DECISION_RECORDED block, or null when none is open).
-export function decisionAnsweredBy(
-  openDecision: string | null,
-  event: string,
-  eventBlock: string,
-): boolean {
-  if (DECISION_CLOSING_EVENTS.has(event)) return true;
-  if (openDecision === null || !DECISION_GATE_ANSWER_EVENTS.has(event)) return false;
-  const checkpoint = auditBlockField(openDecision, "Checkpoint") ?? "";
-  if (!Object.hasOwn(GATE_ANSWERED_DECISION_CHECKPOINTS, checkpoint)) return false;
-  const rule = GATE_ANSWERED_DECISION_CHECKPOINTS[checkpoint];
-  const gateCheckpoint = auditBlockField(eventBlock, "Checkpoint");
-  if (gateCheckpoint === null || !rule.gateCheckpoints.includes(gateCheckpoint)) return false;
-  const want = auditBlockField(openDecision, rule.key);
-  if (want === null || want !== auditBlockField(eventBlock, rule.key)) return false;
-  if (checkpoint === "Construction Unit Approval") {
-    const kind = auditBlockField(openDecision, "Kind");
-    const expected = kind === "unit" ? "construction-unit"
-      : kind === "skeleton" ? "walking-skeleton" : null;
-    if (kind !== null && gateCheckpoint !== expected) return false;
-  }
-  // Preserve matching for rows without a fingerprint, but never ignore one
-  // that was recorded: a receipt for earlier evidence cannot answer it.
-  const fingerprint = auditBlockField(openDecision, "Fingerprint");
-  return fingerprint === null || fingerprint === auditBlockField(eventBlock, "Fingerprint");
-}
-
-// One step of the decision/answer pairing every reader shares
-// (hasPendingDecision below, hasPendingDecisionAtGate in aidlc-log.ts): the
-// open DECISION_RECORDED block after `event`, or null when nothing is open. An
-// unrelated row leaves the open decision as it was.
-export function nextOpenDecision(
-  openDecision: string | null,
-  event: string,
-  eventBlock: string,
-): string | null {
-  if (event === "DECISION_RECORDED") return eventBlock;
-  return decisionAnsweredBy(openDecision, event, eventBlock) ? null : openDecision;
 }
 
 // A DECISION_RECORDED followed by the event that answers it (nextOpenDecision)
@@ -15770,6 +15738,7 @@ export interface FreshReviewReceipts {
   /** A terminal stage-level receipt existed in the current attempt but was
    *  invalidated by a later declared-artifact write or fingerprint mismatch. */
   stageStale: boolean;
+  stageWrittenPaths: string[];
   /** Last fresh verdict per unit. A later write to that unit's declared
    *  artifacts deletes the entry; an ambiguous matching path fails closed by
    *  clearing every unit entry. */
@@ -16202,7 +16171,7 @@ function sameArtifactIdentity(
   );
 }
 
-function pathContainedBy(root: string, candidate: string): boolean {
+export function pathContainedBy(root: string, candidate: string): boolean {
   const rel = relative(root, candidate);
   return rel === "" || (
     rel !== ".." &&
@@ -16274,7 +16243,7 @@ function readStableReviewArtifacts(
         contents.push({ ...entry, state: "not-file", identity: before });
         continue;
       }
-      if (before.nlink !== 1n) return null;
+      if (!singleOrSyncUploadLinkedArtifact(entry.path, before)) return null;
 
       const noFollow =
         typeof fsConstants.O_NOFOLLOW === "number"
@@ -16292,7 +16261,7 @@ function readStableReviewArtifacts(
       const openedIdentity = artifactFdStat(fd);
       if (
         !openedIdentity.isFile() ||
-        openedIdentity.nlink !== 1n ||
+        !singleOrSyncUploadLinkedArtifact(entry.path, openedIdentity) ||
         !sameArtifactIdentity(before, openedIdentity)
       ) return null;
       const openedReal = realpathSync(entry.path);
@@ -16350,59 +16319,6 @@ function readStableReviewArtifacts(
       }
     }
   }
-}
-
-// A committed text file's bytes as its identity: CRLF reads as LF, so a
-// checkout that turns line endings (Git for Windows' default) is no change to
-// the work. Only a file Git itself converts is read this way; one it takes as
-// binary (a NUL, a lone CR, or more than one control byte in 128 printable
-// ones, as Git's convert.c counts them) is taken as it is, and a file with LF
-// line endings is the same either way.
-export function committedTextBytes(bytes: Buffer): Buffer {
-  if (!bytes.includes(13) || process.env.AIDLC_TEST_RAW_LINE_ENDINGS === "1") return bytes;
-  const parts: Buffer[] = [];
-  return committedTextParts([bytes], (part) => parts.push(part)) ? Buffer.concat(parts) : bytes;
-}
-
-// Hands `emit` the text of `chunks` with each CRLF read as LF, a chunk at a
-// time, and says whether that reading applies: true only for text with a CRLF.
-// The caller takes the raw bytes when it is false.
-function committedTextParts(chunks: Iterable<Buffer>, emit: (part: Buffer) => void): boolean {
-  let crlf = false;
-  let pendingCr = false;
-  let printable = 0;
-  let nonprintable = 0;
-  let last = -1;
-  for (const chunk of chunks) {
-    if (chunk.length === 0) continue;
-    if (pendingCr) {
-      if (chunk[0] !== 10) return false;
-      pendingCr = false;
-    }
-    let start = 0;
-    for (let at = 0; at < chunk.length; at++) {
-      const byte = chunk[at];
-      if (byte === 13) {
-        if (at + 1 === chunk.length) pendingCr = true;
-        else if (chunk[at + 1] !== 10) return false;
-        crlf = true;
-        emit(chunk.subarray(start, at));
-        start = at + 1;
-        at++;
-      } else if (byte === 0) {
-        return false;
-      } else if (byte === 127 || (byte < 32 && byte !== 10 && byte !== 8 && byte !== 9 && byte !== 27 && byte !== 12)) {
-        nonprintable++;
-      } else if (byte !== 10) {
-        printable++;
-      }
-    }
-    emit(chunk.subarray(start));
-    last = chunk[chunk.length - 1];
-  }
-  // A trailing DOS end-of-file mark is not counted against the text.
-  if (last === 26) nonprintable--;
-  return crlf && !pendingCr && (printable >> 7) >= nonprintable;
 }
 
 // The sha256 hex of a committed file's text, as committedTextBytes reads it.
@@ -17954,28 +17870,9 @@ export function noReviewerFinishedSinceReview(
       }
       const since = rows.filter((row) =>
         row.event === "SUBAGENT_COMPLETED" && !attemptEventDefinitelyBefore(row, request.row));
-      for (const row of since) {
-        const agent = auditBlockField(row.block, "Agent Type");
-        if (agent === null || agent === "" || agent === "unknown") return false;
-        if (agent === request.reviewer && recordedReviewFileDigest(row.block, request.reviewFile) !== null) return false;
-      }
-      const health = hooksHealthReadDir(dir, selection.intent, selection.space);
-      const heartbeat = join(health, "log-subagent.last");
-      if (existsSync(heartbeat)) {
-        const beat = Date.parse(readFileSync(heartbeat, "utf-8").trim());
-        if (!Number.isFinite(beat)) return false;
-        // The hook beats, then appends its row in the same run: a beat since the
-        // request with no completion row at or after it is a run that left none.
-        if (beat >= requested && !since.some((row) => Date.parse(row.timestamp) >= beat)) return false;
-      }
-      const drops = join(health, "log-subagent.drops");
-      if (existsSync(drops)) {
-        for (const line of readFileSync(drops, "utf-8").split("\n")) {
-          if (line.trim() === "") continue;
-          const at = Date.parse(line.split("\t", 1)[0]);
-          if (!Number.isFinite(at) || at >= requested) return false;
-        }
-      }
+      if (since.some((row) => auditBlockField(row.block, "Agent Type") === request.reviewer &&
+        recordedReviewFileDigest(row.block, request.reviewFile) !== null)) return false;
+      if (unrecordedFinishSince(hooksHealthReadDir(dir, selection.intent, selection.space), rows, request.row)) return false;
     }
     return true;
   } catch {
@@ -18751,7 +18648,7 @@ export function reviewAttemptWindow(
   keep?: AuditShardEvent,
 ): AttemptView {
   const allEvents = auditRows ?? readAuditShardEvents(projectDir);
-  const sensorFixes = blockingSensorFixes(allEvents, stage);
+  const sensorFixes = blockingSensorFixes(allEvents, stage, stateContent);
   const events = sortAttemptEvents(
     allEvents.filter((row) => REVIEW_RECEIPT_EVENTS.has(row.event) || sensorFixes.has(row)),
   );
@@ -19186,14 +19083,7 @@ export function reviewAttemptAccounting(
     }
     if (kept.has(entry)) continue;
     if (entry.event === "GATE_REJECTED" || sensorFixes.has(entry)) {
-      const gateStages = (
-        auditBlockField(entry.block, "Gate Stages") ??
-          auditBlockField(entry.block, "Stage") ??
-          ""
-      )
-        .split(",")
-        .map((value) => value.trim());
-      if (!gateStages.includes(stage.slug)) continue;
+      if (!gateStagesReopened(entry.block).includes(stage.slug)) continue;
       const rejectedUnits = rejectionUnits(entry, sensorFixes);
       // A rejection that names no Unit is a stage-wide Request Changes: outside
       // team or checkpoint ownership it starts a new attempt for every Unit.
@@ -19402,7 +19292,7 @@ export interface PendingReviewRequestStatus {
   retryable: boolean;
   verdictRecordable: boolean;
   // Its outputs or source changed since the request (every output and any unit
-  // source manifest still reads), so it can never finish and a new request may
+  // source manifest still reads), so it is not retried and a new request may
   // replace it. A missing output is not this: restoring it can make the request
   // current again.
   replaceable: boolean;
@@ -19760,8 +19650,9 @@ function candidateAttemptEventMatches(
 // verified review is READY on the candidate's documents, "approved" when it is
 // NOT-READY on them and the person's approval of the stage (the GATE_APPROVED
 // the stage gate writes) comes after it and decided its open findings, null
-// otherwise. A change to the
-// documents, a rejection or a revision after either undoes it.
+// otherwise; with the latest approval of the stage since that review, whose
+// recorded findings pin's evidence names. A change to the documents, a
+// rejection or a revision after either undoes it.
 export function candidateReviewCoverageProjection(
   rows: ReadonlyArray<AuditShardEvent>,
   options: {
@@ -19776,7 +19667,12 @@ export function candidateReviewCoverageProjection(
     // approval that asked for one to be fixed accepted no concern.
     approvalAccepts?: (block: string) => boolean;
   },
-): "ready" | "approved" | null {
+): { coverage: "ready" | "approved"; approval: string | null } | null {
+  // A team Unit keeps its stage diary in this folder, and the learnings step
+  // writes it after the review: it is not reviewed work.
+  const reviewedWork = (file: string): boolean =>
+    file.includes(options.artifactPrefix) &&
+    !file.endsWith(`${options.artifactPrefix}memory.md`);
   const events = sortAttemptEvents(rows);
   const relevantByTimestamp = new Map<string, Set<string>>();
   for (const event of events) {
@@ -19784,7 +19680,7 @@ export function candidateReviewCoverageProjection(
     const relevant =
       event.event === "ARTIFACT_CREATED" ||
       event.event === "ARTIFACT_UPDATED"
-        ? file.includes(options.artifactPrefix)
+        ? reviewedWork(file)
         : (event.event === "REVIEW_REQUESTED" ||
             event.event === "REVIEW_COMPLETED" ||
             event.event === "GATE_APPROVED" ||
@@ -19810,15 +19706,17 @@ export function candidateReviewCoverageProjection(
   // A NOT-READY verdict on the candidate's documents: the stage gate takes the
   // person's approval over it, and their approval after it is what covers it.
   let concernOpen = false;
+  let approval: string | null = null;
   for (const event of events) {
     if (
       event.event === "ARTIFACT_CREATED" ||
       event.event === "ARTIFACT_UPDATED"
     ) {
       const file = auditBlockField(event.block, "File") ?? "";
-      if (file.includes(options.artifactPrefix)) {
+      if (reviewedWork(file)) {
         coverage = null;
         concernOpen = false;
+        approval = null;
       }
       continue;
     }
@@ -19839,6 +19737,7 @@ export function candidateReviewCoverageProjection(
       pending.clear();
       coverage = null;
       concernOpen = false;
+      approval = null;
       continue;
     }
     if (event.event === "GATE_APPROVED") {
@@ -19846,6 +19745,9 @@ export function candidateReviewCoverageProjection(
         coverage = "approved";
         concernOpen = false;
       }
+      // An approval that left the concern open (a fix asked for) covers
+      // nothing, so it is not the stage's approval either.
+      if (coverage !== null) approval = event.block;
       continue;
     }
     if (
@@ -19879,8 +19781,9 @@ export function candidateReviewCoverageProjection(
         options.expectedFingerprint;
     coverage = verdict === "READY" && current ? "ready" : null;
     concernOpen = verdict === "NOT-READY" && current;
+    approval = null;
   }
-  return coverage;
+  return coverage === null ? null : { coverage, approval };
 }
 
 // A person's Request Changes that changed nothing of the stage: the stage is
@@ -19946,11 +19849,15 @@ export function freshReviewReceipts(
     attemptWindow?: ReviewAttemptWindow;
     selection?: WorkflowSelectionOptions;
     sourceState?: WorkspaceSourceState | null;
+    // The stage's close asks the batch checkpoint whether every batch of a
+    // side-by-side build is approved (verifyReviewerPrecondition).
+    batchesApproved?: () => boolean;
   } = {},
 ): FreshReviewReceipts {
   const empty: FreshReviewReceipts = {
     stageVerdict: null,
     stageStale: false,
+    stageWrittenPaths: [],
     unitVerdicts: new Map(),
     newestSourceFingerprint: null,
     newestSourceUnit: null,
@@ -20122,14 +20029,16 @@ export function freshReviewReceipts(
   >();
   let stageVerdict: ReviewVerdict | null = null;
   let newestSourceFingerprint: string | null = null;
-  // The listing that receipt kept (`Source Listing`), absent on receipts an
-  // earlier release wrote and when the source moved during the review.
+  // The listing that receipt kept (`Source Listing`), absent on receipts an earlier
+  // release wrote and when the source moved in the review (strict: past ignored files).
   let newestSourceListing: string | undefined;
+  let newestSourceRow: AuditShardEvent | null = null;
   let newestSourceUnit: string | null = null;
   let newestSourceProgress: StaleReviewProgress | null = null;
   let sourceRecoverySpent = false;
   let stageStale = false;
   let stageStaleProgress: StaleReviewProgress | null = null;
+  const stageWrittenPaths: string[] = [];
   let stageIteration: number | null = null;
   let stageReceiptRecovery = false;
   let stagePending: PendingReviewProgress | null = null;
@@ -20153,8 +20062,7 @@ export function freshReviewReceipts(
   // opened when a terminal receipt's recorded artifact fingerprint no longer
   // matches the current bytes, and fed the produces[] paths written after it.
   const acceptedArtifactChanges = new Map<string, AcceptedChange>();
-  const acceptedChanges: AcceptedChange[] = [];
-  // What changed, whose review it came after, and that the work carries on.
+  let acceptedChanges: AcceptedChange[] = [];
   const reviewedStageName = findStageBySlug(stage.slug)?.name ?? stage.slug;
   const relaxedReviewNotice = (what: string, unit: string | null): string =>
     `${what} changed after ${
@@ -20163,6 +20071,19 @@ export function freshReviewReceipts(
   // Under relaxed or off, source that cannot be checked against its review on
   // this machine is said once and the verdict stands.
   let uncheckedSourceNoticed = false;
+  // Whether a verdict whose written review is not on this machine stands: under
+  // relaxed or off, and under strict on the close's answer on the batches
+  // (options.batchesApproved), asked once.
+  let approvedBatches: boolean | undefined;
+  const keepsVerdictNotHere = (): boolean => {
+    if (isRelaxed()) return true;
+    approvedBatches ??= options.batchesApproved?.() === true;
+    return approvedBatches;
+  };
+  // One kept verdict per Unit and build attempt whose written review is not on
+  // this machine: a later such pass takes over its Recorded digest, so the row
+  // names the latest such pass and the line is said once for them all.
+  const keptVerdicts = new Map<string, AcceptedChange>();
   const acceptUncheckedSource = (unit: string | null, recorded: string, current: string | null): void => {
     if (uncheckedSourceNoticed) return;
     uncheckedSourceNoticed = true;
@@ -20176,6 +20097,12 @@ export function freshReviewReceipts(
       notice: `The project source could not be checked against the ${findStageBySlug(stage.slug)?.name ?? stage.slug} review on this machine; carrying on.`,
     });
   };
+  // A Unit sent back or built again: its earlier review is no longer in force.
+  const withdrawKept = (unit: string): void => {
+    acceptedArtifactChanges.delete(unit);
+    keptVerdicts.delete(unit);
+    acceptedChanges = acceptedChanges.filter((change) => change.unit !== unit);
+  };
   const resetUnitReviewState = (unit: string): void => {
     for (const [key, request] of pendingRequests) {
       if (request.unit === unit) pendingRequests.delete(key);
@@ -20186,6 +20113,7 @@ export function freshReviewReceipts(
     unitIterations.delete(unit);
     unitReceiptRecovery.delete(unit);
     unitPending.delete(unit);
+    withdrawKept(unit);
     if (newestSourceUnit === unit) {
       newestSourceFingerprint = null;
       newestSourceUnit = null;
@@ -20235,6 +20163,7 @@ export function freshReviewReceipts(
         continue;
       }
       for (const rejectedUnit of rejectedUnits) {
+        withdrawKept(rejectedUnit);
         if (unitVerdicts.delete(rejectedUnit)) {
           unitStale.add(rejectedUnit);
           // The new attempt's review is its first pass, where its budget starts
@@ -20274,8 +20203,7 @@ export function freshReviewReceipts(
       const targetUnit = reviewedArtifactUnit(stage, file, recordedRepos);
       if (targetUnit === undefined) continue;
       // The governed input change: a produces[] write after a terminal receipt
-      // for its scope. A write with no receipt in play reads nothing and takes
-      // today's path below.
+      // for its scope.
       const receiptInPlay = !perUnit
         ? stageVerdict !== null
         : targetUnit === null
@@ -20303,6 +20231,9 @@ export function freshReviewReceipts(
             nextIteration: (stageIteration ?? 0) + 1,
             recoverySpent: stageReceiptRecovery,
           };
+        }
+        if (stageStale) {
+          stageWrittenPaths.push(toPosix(relative(projectDir, resolveAuditProjectPath(projectDir, file))));
         }
         stageVerdict = null;
         stageIteration = null;
@@ -20403,23 +20334,31 @@ export function freshReviewReceipts(
       const matchesRequest = reviewCompletionMatchesRequest(request.binding, e.block);
       const recordRef = matchesRequest ? reviewRecordRefFromBlock(e.block) : null;
       // Under relaxed or off, a review whose written record is not on this
-      // machine (another checkout, a clean) keeps its recorded verdict. A
-      // record that is here but does not match what was recorded is not
-      // that review, so it is checked again under every policy.
+      // machine (another checkout, a clean) keeps its recorded verdict, and
+      // under strict too once every batch of a side-by-side build is approved:
+      // the batch checkpoint already holds that review. A record that is here
+      // but does not match what was recorded is not that review, so it is
+      // checked again under every policy.
       const recordAbsent = recordRef !== null && reviewRecordAbsent(projectDir, recordRef.path);
-      if (!recordAbsent || !isRelaxed()) {
+      if (!recordAbsent || !keepsVerdictNotHere()) {
         if (matchesRequest) request.verificationFailed = true;
         continue;
       }
-      acceptedChanges.push({
-        checkpoint: "review-receipt",
-        stage: stage.slug,
-        unit: unit ?? null,
-        changed: null,
-        recorded: recordRef.digest,
-        current: "(review text not on this machine)",
-        notice: `The written review for ${findStageBySlug(stage.slug)?.name ?? stage.slug}${unit ? ` (unit ${unit})` : ""} is not on this machine; using its recorded verdict.`,
-      });
+      const kept = keptVerdicts.get(unit ?? "");
+      if (kept !== undefined) kept.recorded = recordRef.digest;
+      else {
+        const change: AcceptedChange = {
+          checkpoint: "review-receipt",
+          stage: stage.slug,
+          unit: unit ?? null,
+          changed: null,
+          recorded: recordRef.digest,
+          current: "(review text not on this machine)",
+          notice: `The written review for ${findStageBySlug(stage.slug)?.name ?? stage.slug}${unit ? ` (unit ${unit})` : ""} is not on this machine; using its recorded verdict.`,
+        };
+        keptVerdicts.set(unit ?? "", change);
+        acceptedChanges.push(change);
+      }
     }
     pendingRequests.delete(requestKey);
     const recordedFingerprint = auditBlockField(e.block, "Artifact Fingerprint");
@@ -20455,6 +20394,7 @@ export function freshReviewReceipts(
       if (sourceFingerprint && !eventIsCrossShardTied(i)) {
         newestSourceFingerprint = sourceFingerprint;
         newestSourceListing = auditBlockField(e.block, "Source Listing") ?? undefined;
+        newestSourceRow = e;
         newestSourceUnit = unit ?? null;
         newestSourceProgress = {
           nextIteration: iteration + 1,
@@ -20462,7 +20402,6 @@ export function freshReviewReceipts(
         };
       }
     }
-    // The NOT-READY fallback no reviewer gave: its review did not finish.
     const didNotFinish = verdict === "NOT-READY" && reviewCompletionDidNotFinish(projectDir, e.block);
     if (terminalVerdict === null) {
       if (verdict !== "NOT-READY" || !fingerprintUsable) continue;
@@ -20489,6 +20428,8 @@ export function freshReviewReceipts(
       }
       continue;
     }
+    // A newer stage review covered every write before it, matching or not.
+    if (!unit) stageWrittenPaths.length = 0;
     if (!fingerprintMatches) {
       if (fingerprintUsable && recordedFingerprint !== null && currentFingerprint !== null && isRelaxed()) {
         // Reviewed content differs from the receipt. Under relaxed the verdict
@@ -20563,7 +20504,6 @@ export function freshReviewReceipts(
   }
   applyDeferredBoundaries();
 
-  // The workspace source is read once per call, here or for source freshness.
   let sourceRead = false;
   let sharedSource: WorkspaceSourceState | null = null;
   const currentSource = (): WorkspaceSourceState | null => {
@@ -20578,8 +20518,8 @@ export function freshReviewReceipts(
   const awaitingVerdict = new Set<string>();
   for (const request of pendingRequests.values()) {
     awaitingVerdict.add(request.unit ?? "");
-    // A pending request whose outputs or source changed before its verdict can
-    // never finish (a retry re-dispatches the old bytes); the next move is a new
+    // A pending request whose outputs or source changed before its verdict is
+    // not retried (a retry re-dispatches the old bytes); the next move is a new
     // request at the same pass, which is what `outstanding` names to every
     // reader (wave entries, gates, recovery).
     const currency =
@@ -20631,7 +20571,7 @@ export function freshReviewReceipts(
   // back here (an earlier release, a move during the review, another machine):
   // fingerprints decide. Read for the active record, like the walk above.
   const movedKeys = fingerprintMoved && currentSourceState !== null
-    ? sourceKeysChangedOutsideAidlcSince(projectDir, stage.slug, newestSourceListing, currentSourceState)
+    ? sourceKeysChangedOutsideAidlcSince(projectDir, stage.slug, newestSourceListing, currentSourceState, allEvents, newestSourceRow)
     : null;
   const movedOutsideAidlc = movedKeys === null ? null : renderSourcePathKeys(movedKeys);
   const sourceMismatch = fingerprintMoved && (movedOutsideAidlc === null || movedOutsideAidlc.length > 0);
@@ -20992,6 +20932,7 @@ export function freshReviewReceipts(
   return {
     stageVerdict,
     stageStale,
+    stageWrittenPaths: [...new Set(stageWrittenPaths)],
     unitVerdicts,
     newestSourceFingerprint,
     newestSourceUnit,
@@ -21077,16 +21018,14 @@ export function legacyParkedRefPrefix(slug: string): string {
   return `refs/aidlc/parked/${slug}/`;
 }
 
-// --- Multi-repo: repos are siblings of the workspace ----------------------------
+// --- Multi-repo: the repos a workspace works on --------------------------------
 //
-// In the workspace model the projectDir is the WORKSPACE roof (`my-workspace/`),
-// which is NOT itself a git repo. Code repos are its immediate children
-// (`my-workspace/repo-a/`, `my-workspace/repo-b/`) — siblings of `aidlc/` and the
-// engine dir (vision §7). An intent records the repos it touches in its
-// intents.json row (`repos`); construction targets a specific one. P7 decouples
-// "the repo to operate on" from "the single projectDir": before P7 the worktree
-// tool ran `git worktree add` in the projectDir's own cwd (assuming projectDir IS
-// the repo); now `--repo <name>` anchors it to the sibling repo dir instead.
+// The projectDir is the WORKSPACE (the AI-DLC install, aidlc/, repos.json). Its
+// code repos are immediate children (`my-workspace/repo-a/`) or wherever
+// repos.json gives them a `path`: beside the workspace, elsewhere on disk, or the
+// workspace folder itself. An intent records the repos it touches in its
+// intents.json row (`repos`); construction targets a specific one with
+// `--repo <name>`.
 //
 // repoDir resolves the on-disk dir for a repo name; it does NOT validate that the
 // dir exists or is a git repo (the caller does, where the git op runs).
@@ -21100,22 +21039,24 @@ export function isValidRepoName(name: string): boolean {
   return repoNameProblem(name) === null;
 }
 
-// The on-disk dir for a sibling repo: an immediate child of the workspace root.
+// Where a repo's checkout lives: the one resolver. The `path` repos.json (or
+// one person's repos.local.json) gives it, against the workspace ("." is the
+// workspace itself); else the immediate child `<workspace>/<name>`.
+// A path written on Windows ("..\\billing") reads the same on every platform.
 export function repoDir(projectDir: string, repoName: string): string {
-  return join(projectDir, repoName);
+  const mapped = readWorkspaceRepos(projectDir).entries.get(repoName)?.path;
+  return mapped === undefined ? join(projectDir, repoName) : mappedRepoDir(projectDir, mapped);
 }
 
-// A folder a person made a Git checkout of: a real .git entry (a folder, or a
-// worktree's or submodule's file), by lstat, so no link is followed. A commit
-// can never carry a .git entry, so a committed folder merely shaped like a repo
-// never passes and git never runs on its config.
-export function hasRealGitEntry(dir: string): boolean {
-  try {
-    const entry = lstatSync(join(dir, ".git"));
-    return entry.isDirectory() || entry.isFile();
-  } catch {
-    return false;
-  }
+// The repo is the workspace folder itself (repos.json gives it `"path": "."`).
+export function repoIsWorkspace(projectDir: string, repoName: string): boolean {
+  return resolvePath(repoDir(projectDir, repoName)) === resolvePath(projectDir);
+}
+
+// The workspace shell (aidlc/, the harness folders) lives only in the workspace
+// folder: the lone root, the roof of several repos, or a repo mapped to ".".
+function rootCarriesWorkspaceShell(projectDir: string, root: string): boolean {
+  return resolvePath(root) === resolvePath(projectDir);
 }
 
 // The checkouts a piece of work keeps its code in where the source walk does
@@ -21355,6 +21296,8 @@ function worktreeSourceExclusionContext(
     ".aidlc/worktree-meta.json",
     ".aidlc/base-source-listing.tsv",
     "aidlc/.aidlc-clone-id",
+    // The engine folder (the clone id, its .gitignore) is the workspace's, never the repo's source.
+    `aidlc/${WORKSPACE_ENGINE_DIR}/`,
   ];
   if ("intentRecord" in parsed) {
     if (
@@ -22143,7 +22086,9 @@ export function gitTreeLeafEntries(
     const pathBytes = record.subarray(tab + 1);
     const path = pathBytes.toString("utf-8");
     // Git paths may originate on POSIX but be materialized on Windows. Reject
-    // Windows separators, streams, devices, and aliases on every platform.
+    // Windows separators, streams and aliases on every platform. A device
+    // name is refused only on Windows, where Git cannot check it out; on
+    // macOS and Linux it is an ordinary file the project may hold.
     if (
       path.length === 0 ||
       !Buffer.from(path, "utf-8").equals(pathBytes) ||
@@ -22152,7 +22097,7 @@ export function gitTreeLeafEntries(
       path
         .split("/")
         .some((part) => part.length === 0 || part === "." || part === ".." ||
-          /[. ]$/.test(part) || /^(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\.|$)/i.test(part)) ||
+          /[. ]$/.test(part) || (process.platform === "win32" && isWindowsDeviceName(part))) ||
       seen.has(path)
     ) {
       return noteSourceFailure(null, "excluded-path", `Raw tree path is nonportable or duplicated; path hex ${pathBytes.subarray(0, 256).toString("hex")}; commit ${commit}`, path);
@@ -22429,12 +22374,12 @@ function sourceSnapshotPathBatches(
   return batches;
 }
 
-// Shape a caller-owned temporary index to the same source boundary used by the
-// fingerprint. The caller seeds and overlays the index first; this helper then
-// restores framework/dependency/cache/generated paths to HEAD and force-adds
-// ignored source candidates plus every explicitly registered path (including
-// binary source). Swarm uses the same helper before writing its immutable
-// Source Commit.
+// Shape a caller-owned temporary index to the fingerprint's source boundary,
+// less the files Git ignores and HEAD does not track. The caller seeds and
+// overlays the index first; this helper then restores framework/dependency/
+// cache/generated paths to HEAD and force-adds the walk's other source candidates
+// plus every explicitly registered path (including binary source). Swarm uses
+// the same helper before writing its immutable Source Commit.
 export interface SourceSnapshotIndexShape {
   externalSymlinkPaths: string[];
   includedRegularPaths: Set<string>;
@@ -22482,6 +22427,7 @@ export function shapeSourceSnapshotIndex(
   repoDir: string,
   indexFile: string,
   carriesWorkspaceShell: boolean,
+  recordBase: string | null = null,
 ): SourceSnapshotIndexShape | null {
   const hasWorktreeContext = existsSync(
     join(repoDir, ".aidlc", "worktree-meta.json"),
@@ -22544,6 +22490,22 @@ export function shapeSourceSnapshotIndex(
     );
     if (restored.status !== 0) return null;
   }
+  // AI-DLC's records and worktree metadata ride no Source Commit either. Given
+  // the commit a Bolt shares with the branch it lands on, they keep its bytes,
+  // so a Bolt commit that carried them (a worker's `git add -A`) does not land
+  // them there; finalize brings the Unit's records back on its own. Without it
+  // they keep HEAD's.
+  const recordPaths = effectiveCarriesWorkspaceShell
+    ? AIDLC_SHELL_PATHS.map((path) => `${path}/`)
+    : (worktreeContext?.exactPaths ?? []).map((path) => `:(top)${path}`);
+  if (recordBase !== null && recordPaths.length > 0) {
+    const restored = spawnSync(
+      "git",
+      ["-C", repoDir, "reset", "-q", recordBase, "--", ...recordPaths],
+      { env, encoding: "utf-8" },
+    );
+    if (restored.status !== 0) return null;
+  }
   const symlinkBatches = sourceSnapshotPathBatches(
     repoDir,
     [...sourceIdentity.excludedOutputPathspecs, ...sourceIdentity.excludedSymlinkPathspecs],
@@ -22558,10 +22520,9 @@ export function shapeSourceSnapshotIndex(
     if (restored.status !== 0) return null;
   }
 
-  // Files the walk leaves out by name keep HEAD's version here too, so the
-  // snapshot holds exactly what the fingerprint binds. Regular files only: a
-  // symlink with such a name, or its deletion, still counts; a registered path
-  // is re-added below.
+  // Files the walk leaves out by name keep HEAD's version here too, as the
+  // fingerprint leaves them out. Regular files only: a symlink with such a
+  // name, or its deletion, still counts; a registered path is re-added below.
   const byName = sourceSnapshotNameExcludedPathspecs(repoDir, env, sourceIdentity.registeredSnapshotPaths);
   if (byName === null) return null;
   const byNameBatches = sourceSnapshotPathBatches(repoDir, byName);
@@ -22575,7 +22536,9 @@ export function shapeSourceSnapshotIndex(
     if (restored.status !== 0) return null;
   }
 
-  const forcePaths = new Set(sourceIdentity.snapshotPaths);
+  // No force-add past an ignore line: a path Git ignores, HEAD does not track and no registry names stays out (an embedded checkout goes on to bind's check).
+  const ignored = unclaimableIgnoredSourceKeys(repoDir, sourceIdentity.snapshotPaths.filter((path) => !sourceIdentity.embeddedGitPaths.includes(path)).map((path) => `\0${path}`), false);
+  const forcePaths = new Set(sourceIdentity.snapshotPaths.filter((path) => !ignored.has(`\0${path}`)));
   for (const path of sourceIdentity.registeredSnapshotPaths) {
     if (existsSync(join(repoDir, path))) {
       forcePaths.add(path);
@@ -22589,8 +22552,7 @@ export function shapeSourceSnapshotIndex(
     if (tracked.status !== 0) return null;
     if (tracked.stdout.length > 0) forcePaths.add(path);
   }
-  const sortedForcePaths = [...forcePaths].sort();
-  const forceBatches = sourceSnapshotPathBatches(repoDir, sortedForcePaths);
+  const forceBatches = sourceSnapshotPathBatches(repoDir, [...forcePaths].sort());
   if (forceBatches === null) return null;
   for (const batch of forceBatches) {
     const restored = spawnSync(
@@ -23222,114 +23184,6 @@ interface FilesystemSourceIdentity {
 
 type SourceSymlinkTargetMode = "follow" | "tree-only";
 
-function boundedGitMetadataText(path: string, maxBytes: number): string | null {
-  let fd: number | undefined;
-  try {
-    const pathStat = lstatSync(path);
-    if (!pathStat.isFile() || pathStat.size > maxBytes) return null;
-    fd = openSync(path, "r");
-    const before = fstatSync(fd);
-    if (!before.isFile() || before.size > maxBytes) return null;
-    const bytes = Buffer.alloc(before.size);
-    let offset = 0;
-    while (offset < bytes.length) {
-      const count = readSync(
-        fd,
-        bytes,
-        offset,
-        bytes.length - offset,
-        offset,
-      );
-      if (count === 0) return null;
-      offset += count;
-    }
-    const after = fstatSync(fd);
-    if (
-      before.size !== after.size ||
-      before.mtimeMs !== after.mtimeMs ||
-      before.ctimeMs !== after.ctimeMs
-    ) {
-      return null;
-    }
-    return bytes.toString("utf-8");
-  } catch {
-    return null;
-  } finally {
-    if (fd !== undefined) {
-      try {
-        closeSync(fd);
-      } catch {
-        // The metadata read already fails closed on any earlier error.
-      }
-    }
-  }
-}
-
-function singleGitMetadataLine(raw: string): string | null {
-  const line = raw.replace(/\r?\n$/, "");
-  if (line.length === 0 || line.includes("\n") || line.includes("\r")) {
-    return null;
-  }
-  return line;
-}
-
-function gitMetadataDirectory(worktreeDir: string): string | null {
-  const marker = join(worktreeDir, ".git");
-  try {
-    const markerStat = lstatSync(marker);
-    if (markerStat.isDirectory()) return realpathSync(marker);
-    if (!markerStat.isFile()) return null;
-  } catch {
-    return null;
-  }
-  const pointerRaw = boundedGitMetadataText(marker, 8192);
-  const pointerLine =
-    pointerRaw === null ? null : singleGitMetadataLine(pointerRaw);
-  if (pointerLine === null || !pointerLine.startsWith("gitdir: ")) {
-    return null;
-  }
-  const pointer = pointerLine.slice("gitdir: ".length);
-  if (pointer.length === 0 || pointer.includes("\0")) return null;
-  const target = isAbsolute(pointer)
-    ? pointer
-    : resolvePath(worktreeDir, pointer);
-  try {
-    if (!lstatSync(target).isDirectory()) return null;
-    return realpathSync(target);
-  } catch {
-    return null;
-  }
-}
-
-function gitCommonDirectory(gitDir: string): string | null {
-  const marker = join(gitDir, "commondir");
-  try {
-    if (!lstatSync(marker).isFile()) return null;
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return gitDir;
-    return null;
-  }
-  const pointerRaw = boundedGitMetadataText(marker, 8192);
-  const pointerLine =
-    pointerRaw === null ? null : singleGitMetadataLine(pointerRaw);
-  if (
-    pointerLine === null ||
-    pointerLine.length === 0 ||
-    pointerLine.includes("\0")
-  ) {
-    return null;
-  }
-  const target = isAbsolute(pointerLine)
-    ? pointerLine
-    : resolvePath(gitDir, pointerLine);
-  try {
-    if (!lstatSync(target).isDirectory()) return null;
-    return realpathSync(target);
-  } catch {
-    return null;
-  }
-}
-
 type GitObjectType = "commit" | "other";
 
 function gitObjectDirectories(
@@ -23687,7 +23541,7 @@ function gitObjectTypeByOid(
   return null;
 }
 
-function validGitRefName(ref: string): boolean {
+export function validGitRefName(ref: string): boolean {
   const forbiddenCharacter = [...ref].some((character) => {
     const code = character.charCodeAt(0);
     return (
@@ -23872,7 +23726,7 @@ function gitHeadOid(worktreeDir: string): string | null {
 // The file names the source walk counts as code by name alone: a symlinked
 // external tree keeps only these, and the snapshot always takes them.
 const SOURCE_FILE_EXTENSION =
-  /\.(?:astro|c|cc|cmake|cpp|cs|css|dart|erl|ex|exs|go|gql|graphql|h|hcl|hpp|hrl|html|java|js|jsx|json|kt|kts|lua|m|mm|php|proto|ps1|psd1|psm1|py|r|rb|rs|scala|sh|sol|sql|svelte|swift|tf|tfvars|toml|ts|tsx|vue|xml|ya?ml|zig)$/i;
+  /\.(?:astro|bat|c|cc|cjs|cmake|cmd|cpp|cs|cshtml|css|cts|dart|erl|ex|exs|fs|go|gql|gradle|graphql|groovy|h|hcl|hpp|hrl|html|java|js|jsx|json|kt|kts|less|lua|m|mjs|mm|mts|php|proto|ps1|psd1|psm1|py|r|razor|rb|rs|scala|scss|sh|sol|sql|svelte|swift|tf|tfvars|toml|ts|tsx|vb|vue|xml|ya?ml|zig)$/i;
 const SOURCE_FILE_BASENAME =
   /^(?:BUILD|CMakeLists\.txt|Dockerfile(?:\..+)?|Gemfile|Justfile|Makefile|Procfile|Tiltfile|WORKSPACE)$/i;
 export function isSourceFileName(name: string): boolean {
@@ -23882,7 +23736,9 @@ export function isSourceFileName(name: string): boolean {
 function filesystemSourceIdentity(
   root: string,
   carriesWorkspaceShell: boolean,
-  excludedTopLevel: ReadonlySet<string> = new Set(),
+  // Paths below the root the walk leaves out: a top-level name (the roof's
+  // folders) or a folder further down (another repo mapped inside this one).
+  excludedPaths: ReadonlySet<string> = new Set(),
   symlinkTargetMode: SourceSymlinkTargetMode = "follow",
   useWorktreeContext = true,
   // A materialized commit has no `.git` in its submodules; each expanded
@@ -24297,6 +24153,8 @@ function filesystemSourceIdentity(
     listing.set(listingPath, entry);
     return true;
   };
+  const foldPath = (path: string): string => (process.platform === "win32" ? path.toLowerCase() : path);
+  const excluded = new Set([...excludedPaths].map(foldPath));
   const walk = (
     dir: string,
     rel = "",
@@ -24443,8 +24301,7 @@ function filesystemSourceIdentity(
           continue;
         }
         if (
-          rel === "" &&
-          excludedTopLevel.has(entry.name) &&
+          excluded.has(foldPath(childRel)) &&
           !registeredPathRelevant(childRegistryRel)
         ) {
           continue;
@@ -25142,27 +24999,54 @@ function walkWorkspaceSource(
   const legacyLines: string[] = [];
   let legacyDiffers = false;
   const listing: WorkspaceSourceListing = new Map();
-  const roofExcluded = multiRepoRoofExcludedTopLevel(projectDir, repos);
-  if (roofExcluded === null) return null;
-  const roof = filesystemSourceIdentity(projectDir, true, roofExcluded, "follow", true, new Map(), dotnetOutputs);
-  if (roof === null) return null;
-  let dotnetOutputSeen = roof.dotnetOutputSeen;
-  lines.push(`roof=filesystem:${roof.fingerprint}`);
-  legacyLines.push(`roof=filesystem:${roof.legacyFingerprint ?? roof.fingerprint}`);
-  legacyDiffers ||= roof.legacyFingerprint !== undefined;
-  for (const [key, entry] of prefixedSourceListing(roof.listing)) {
-    listing.set(key, entry);
+  let dotnetOutputSeen = false;
+  // A repo mapped to the workspace folder itself is walked in its place: the
+  // roof is that repo, walked once with the shell left out.
+  if (!repos.some((name) => repoIsWorkspace(projectDir, name))) {
+    const roofExcluded = multiRepoRoofExcludedTopLevel(projectDir, repos);
+    if (roofExcluded === null) return null;
+    const roof = filesystemSourceIdentity(projectDir, true, roofExcluded, "follow", true, new Map(), dotnetOutputs);
+    if (roof === null) return null;
+    dotnetOutputSeen = roof.dotnetOutputSeen;
+    lines.push(`roof=filesystem:${roof.fingerprint}`);
+    legacyLines.push(`roof=filesystem:${roof.legacyFingerprint ?? roof.fingerprint}`);
+    legacyDiffers ||= roof.legacyFingerprint !== undefined;
+    for (const [key, entry] of prefixedSourceListing(roof.listing)) {
+      listing.set(key, entry);
+    }
   }
+  // Each repo's files are listed once, under its own name: a repo walked in
+  // place leaves out the folders of the other repos mapped inside it (the
+  // packages a workspace repo records as gitlinks, say).
+  const mappedDirs = [...new Set([...repos, ...readWorkspaceRepos(projectDir).entries.keys()])]
+    .map((name) => comparablePath(repoDir(projectDir, name)));
+  const reposInside = (dir: string): Set<string> => {
+    const root = comparablePath(dir);
+    const inside = new Set<string>();
+    for (const other of mappedDirs) {
+      const rel = relative(root, other);
+      if (rel !== "" && rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel)) inside.add(rel.split(sep).join("/"));
+    }
+    return inside;
+  };
   for (const name of [...repos].sort()) {
-    // A sibling repo is a child of the roof; the shell is its SIBLING, never
-    // nested inside it, so nothing there belongs to the framework.
+    // A repo beside the workspace never holds the shell, so nothing there
+    // belongs to the framework; a repo that is the workspace folder does.
     const dir = repoDir(projectDir, name);
     if (!existsSync(dir)) {
       lines.push(`${name}=missing`);
       legacyLines.push(`${name}=missing`);
       continue;
     }
-    const source = filesystemSourceIdentity(dir, false, new Set(), "follow", true, new Map(), dotnetOutputs);
+    const source = filesystemSourceIdentity(
+      dir,
+      rootCarriesWorkspaceShell(projectDir, dir),
+      reposInside(dir),
+      "follow",
+      true,
+      new Map(),
+      dotnetOutputs,
+    );
     if (source === null) {
       // The walk recorded its own reason; name the member repo it happened in.
       if (lastSourceFailure !== null) lastSourceFailure = { ...lastSourceFailure, repo: name };
@@ -25248,8 +25132,10 @@ export type ReadUnitSourceManifestResult =
     }
   // `unrecordedRepo` names the one repo a write claimed that the piece of work
   // does not record: the way on is to record that repo, not to rewrite the
-  // manifest.
-  | { ok: false; reason: string; unrecordedRepo?: string };
+  // manifest. `projectSubmodule` names the project's own submodule the work
+  // records as its only repo while every write is the project's own: the way
+  // on is the person's (remove-repo, or the code goes in it), not a rewrite.
+  | { ok: false; reason: string; unrecordedRepo?: string; projectSubmodule?: string };
 
 function sourceListingFieldEncode(value: string): string {
   return value
@@ -25810,17 +25696,16 @@ function ignoredPathClaimable(
 export function unclaimableIgnoredSourceKeys(
   projectDir: string,
   keys: readonly string[],
+  includeRecordedCheckouts = true,
 ): Set<string> {
   const unclaimable = new Set<string>();
   if (keys.length === 0) return unclaimable;
-  let recordedRepos: string[];
   try {
-    recordedRepos = intentRepos(projectDir);
+    intentRepos(projectDir);
   } catch {
     return unclaimable;
   }
-  const carriesWorkspaceShell = recordedRepos.length === 0;
-  const checkouts = readRecordedSourceCheckouts(projectDir);
+  const checkouts = includeRecordedCheckouts ? readRecordedSourceCheckouts(projectDir) : [];
   const sourceClaimValidation: GitSourceClaimValidationCache = new Map();
   const candidates: { key: string; sourceRepoDir: string; path: string }[] = [];
   for (const key of keys) {
@@ -25848,7 +25733,7 @@ export function unclaimableIgnoredSourceKeys(
       // A deleted path is checked against HEAD alone.
     }
     const trackedFile = headMode !== undefined && headMode !== "040000" && !currentIsDirectory;
-    if (!ignoredPathClaimable(sourceRepoDir, path, trackedFile, carriesWorkspaceShell)) {
+    if (!ignoredPathClaimable(sourceRepoDir, path, trackedFile, rootCarriesWorkspaceShell(projectDir, sourceRepoDir))) {
       unclaimable.add(key);
     }
   }
@@ -25880,7 +25765,12 @@ function sourceKeyRegistryRoots(
     const parsed = splitSourcePathKey(key);
     if (parsed === null) return null;
     if (parsed.repo !== "") {
-      return { root: repoDir(projectDir, parsed.repo), path: parsed.path, carriesWorkspaceShell: false, shown: parsed.repo };
+      // A repo mapped to "." is the workspace folder, shell and all; one
+      // repos.json maps elsewhere is named where it is.
+      const root = repoDir(projectDir, parsed.repo);
+      const mapped = readWorkspaceRepos(projectDir).entries.get(parsed.repo)?.path;
+      const shown = mapped === undefined ? parsed.repo : rootCarriesWorkspaceShell(projectDir, root) ? "" : mapped.replaceAll("\\", "/").replace(/\/+$/, "");
+      return { root, path: parsed.path, carriesWorkspaceShell: rootCarriesWorkspaceShell(projectDir, root), shown };
     }
     const atRoot = { root: projectDir, path: parsed.path, carriesWorkspaceShell: true, shown: "" };
     if (!namesSourceCheckout(parsed.path)) return atRoot;
@@ -26545,12 +26435,16 @@ function validateUnitSourceManifestBytes(
   const recordedRepos = worktreeRelative ? [] : options.recordedRepos ?? intentRepos(projectDir);
   const recordedRepoSet = new Set(recordedRepos);
   const checkouts = worktreeRelative ? [] : readRecordedSourceCheckouts(projectDir);
-  const carriesWorkspaceShell =
-    worktreeContext?.carriesWorkspaceShell ?? recordedRepos.length === 0;
+  // The shell (aidlc/, the harness folders) is part of the root each write is
+  // in only when that root is the workspace folder.
+  const carriesShellAt = (sourceRepoDir: string): boolean =>
+    worktreeContext?.carriesWorkspaceShell ?? rootCarriesWorkspaceShell(projectDir, sourceRepoDir);
   const claims = new Set<string>();
   const prefixes: string[] = [];
   const seen = new Set<string>();
   const writes: UnitSourceManifestWrite[] = [];
+  const notInRepo: string[] = [];
+  let projectOwnWrites = 0;
   const pathModeIndexes: GitPathModeIndexCache = new Map();
   // Cache only this manifest read: later review, verdict, and finalize checks
   // must observe fresh HEAD and ignore rules, even for the same manifest.
@@ -26629,6 +26523,13 @@ function validateUnitSourceManifestBytes(
 
     const normalized = normalizeManifestSourcePath(write.path);
     if ("reason" in normalized) return { ok: false, reason: `writes[${index}].path: ${normalized.reason}` };
+    const sourceRepoDir =
+      worktreeRelative
+        ? projectDir
+        : canonicalRepo === undefined
+          ? projectDir
+          : repoDir(projectDir, canonicalRepo);
+    const carriesWorkspaceShell = carriesShellAt(sourceRepoDir);
     if (
       sourcePathIsExcluded(
         normalized.path,
@@ -26639,11 +26540,7 @@ function validateUnitSourceManifestBytes(
       return { ok: false, reason: `writes[${index}].path is inside the framework record/shell exclusions` };
     }
     const claim = sourceClaimCheckout(
-      worktreeRelative
-        ? projectDir
-        : canonicalRepo === undefined
-          ? projectDir
-          : repoDir(projectDir, canonicalRepo),
+      sourceRepoDir,
       normalized.path,
       !worktreeRelative && canonicalRepo === undefined,
       checkouts,
@@ -26673,12 +26570,89 @@ function validateUnitSourceManifestBytes(
     if (symlinkReason !== null) {
       return { ok: false, reason: `writes[${index}].path: ${symlinkReason}` };
     }
+    // A recorded repo's write names its path from that repo's root. A path the
+    // repo does not have is a deletion only when the repo had it: at HEAD, in a
+    // commit before it, or, for a file, in a folder still on disk (an untracked
+    // file, which the source walk saw and git never did). Any other binds no
+    // file to the review, most often a path given from the workspace
+    // ("billing/package.json" in billing); every such write is named at once.
+    if (canonicalRepo !== undefined && isGitRepoDir(claim.dir)) {
+      const onDisk = (path: string, folder = false): boolean => {
+        try {
+          const entry = lstatSync(join(claim.dir, path));
+          return !folder || entry.isDirectory();
+        } catch {
+          return false;
+        }
+      };
+      const literal = claim.path.replace(/\/+$/, "");
+      if (!onDisk(literal)) {
+        const head = gitSourceClaimHeadAndTree(claim.dir, sourceClaimValidation);
+        const atHead = (path: string): boolean => head.treeModes?.has(path.replace(/\/+$/, "")) === true;
+        const from = relative(projectDir, claim.dir).split(sep).join("/");
+        const rootPath = from !== "" && claim.path.startsWith(`${from}/`) ? claim.path.slice(from.length + 1) : "";
+        // In a billing/billing/ layout the folder is there, so a path whose
+        // root form the repo has is still one given from the workspace.
+        const rootPathInRepo = rootPath !== "" && (onDisk(rootPath.replace(/\/+$/, "")) || atHead(rootPath));
+        let had = atHead(literal) ||
+          (!normalized.prefix && !rootPathInRepo && onDisk(literal.includes("/") ? dirname(literal) : ".", true));
+        if (!had && head.head !== null) {
+          const touched = spawnSync("git", ["-C", claim.dir, "--literal-pathspecs", "rev-list", "-1", head.head, "--", literal], {
+            encoding: "utf-8",
+          });
+          // Git that cannot answer refuses nothing.
+          had = touched.status !== 0 || touched.stdout.trim() !== "";
+        }
+        if (!had) {
+          notInRepo.push(
+            `writes[${index}].path ${JSON.stringify(write.path)} is not in repo ${JSON.stringify(canonicalRepo)} or its git history` +
+              (rootPath === "" ? "" : ` (from that repo's root: ${JSON.stringify(rootPath)})`),
+          );
+          // The project's own repo has the path (a deletion when only its git
+          // history does); one into the repo's folder from the workspace is not.
+          if (declaredRepo === undefined && rootPath === "" && literal !== from) {
+            let own = true;
+            try {
+              lstatSync(join(projectDir, literal));
+            } catch {
+              const project = gitSourceClaimHeadAndTree(projectDir, sourceClaimValidation);
+              own = project.treeModes?.has(literal) === true || (project.head !== null && (spawnSync(
+                "git", ["-C", projectDir, "--literal-pathspecs", "rev-list", "-1", project.head, "--", literal], { encoding: "utf-8" },
+              ).stdout ?? "").trim() !== "");
+            }
+            if (own) projectOwnWrites++;
+          }
+        }
+      }
+    }
     const key = sourcePathKey(canonicalRepo ?? "", claim.listingPath);
     if (seen.has(key)) return { ok: false, reason: `writes[${index}] duplicates a normalized source claim` };
     seen.add(key);
     if (normalized.prefix) prefixes.push(key);
     else claims.add(key);
     writes.push({ ...(declaredRepo === undefined ? {} : { repo: declaredRepo }), path: normalized.path });
+  }
+  if (notInRepo.length > 0) {
+    // Work that records the project's own submodule as its only repo (as work
+    // did before such a submodule stopped being recorded), every write a file
+    // of the project's own: no path from the submodule's root names them.
+    const only = recordedRepos.length === 1 ? recordedRepos[0] : undefined;
+    if (only !== undefined && projectOwnWrites === value.writes.length && submoduleLeavesProjectRepo(projectDir, only)) {
+      return {
+        ok: false,
+        projectSubmodule: only,
+        reason: `${notInRepo.join("; ")}. This work records ${only}, a submodule of the project, as its only repo, and ` +
+          `${notInRepo.length === 1 ? "that path is" : "those paths are"} in the project's own repo. Ask the person once ` +
+          `whether to take ${only} off this work's repos, so the project's own repo is the work's repo (${only}'s folder ` +
+          `stays as it is): on their yes, run \`${aidlcDispatcherInvocation(`intent remove-repo ${quoteCommandArgument(only)}`)}\`, ` +
+          `and the manifest reads as written; on their no, the Unit's code goes in ${only}, each write giving its path ` +
+          `from ${only}'s root`,
+      };
+    }
+    return {
+      ok: false,
+      reason: `${notInRepo.join("; ")}. Give each write's path from its repo's root, or leave out a path this Unit did not change`,
+    };
   }
 
   prefixes.sort();
@@ -26727,7 +26701,7 @@ export function readCommittedUnitSourceManifest(
         ok: false,
         reason: "immutable reviewed Source Commit is unavailable or has unsafe paths; " +
           "restore the reviewed commit, or rename unsafe paths with `git mv` and commit them, " +
-          `then rerun \`aidlc-swarm check ${unit}\` before native convergence`,
+          `then rerun \`${aidlcDispatcherInvocation(`swarm check ${unit}`)}\` before native convergence`,
       };
     }
     // A private index/HEAD gives ignore, path-mode and symlink validation the
@@ -26861,13 +26835,13 @@ function sourceSnapshotReadPath(
 
 // `path` lies under `recordRoot` (the engine folder's copy, or the committed
 // evidence beside a Unit's manifest); it is never written through a link.
-function writeSourceSnapshot(recordRoot: string, path: string, serialized: string): string {
+function writeSourceSnapshot(recordRoot: string, path: string, serialized: string, putBack = false): string {
   const hash = sourceListingSha256(serialized);
   mkdirSync(recordRoot, { recursive: true });
   assertRecordPathNoFollow(recordRoot, path);
   mkdirSync(dirname(path), { recursive: true });
   assertRecordPathNoFollow(recordRoot, path);
-  if (existsSync(path)) {
+  if (existsSync(path) && !(putBack && (require("./aidlc-swarm-source.ts") as typeof import("./aidlc-swarm-source.ts")).baselineSnapshotDamaged(path, hash))) {
     const existing = readFileSync(path);
     if (existing.equals(Buffer.from(serialized, "utf-8"))) return `sha256:${hash}`;
     // A different payload at the same 12-hex address is either corruption or
@@ -26891,7 +26865,7 @@ export function writeBaselineSourceSnapshot(
   if (dir === null || record === null) throw new Error("Cannot write source baseline without a valid active record and stage slug");
   const serialized = serializeSourceListing(listing);
   const hash = sourceListingSha256(serialized);
-  return writeSourceSnapshot(record, join(dir, `baseline-${hash.slice(0, 12)}.tsv`), serialized);
+  return writeSourceSnapshot(record, join(dir, `baseline-${hash.slice(0, 12)}.tsv`), serialized, true);
 }
 
 /** The same listing kept under each slug, so every stage the boundary reaches reads it. Returns the one fingerprint. */
@@ -27054,7 +27028,7 @@ export function readBaselineSourceSnapshot(
 // The baseline file is AI-DLC's own ignored copy, so a fresh clone or another
 // machine has none; that is lost bookkeeping, not a mismatch. A file that is
 // here (even a dangling link) and does not match is not this.
-function baselineSourceSnapshotMissing(
+export function baselineSourceSnapshotMissing(
   projectDir: string,
   stageSlug: string,
   fingerprint: string,
@@ -27079,8 +27053,8 @@ function baselineSourceSnapshotMissing(
 // Source]` tag, then the receipt's certified source). The fingerprint alone can
 // say that source moved, never which files. These snapshots keep the per-path
 // listing that produced a fingerprint so a later drift can be told to the human
-// as paths, under either Change Control value. They are advisory to the human
-// line only: the decision compares fingerprints, never these bytes.
+// as paths, under either Change Control value. Plan Approval decides by
+// fingerprints, never these bytes; a review verdict reads the request's one.
 
 const WORKSPACE_SNAPSHOT_HEADER = "workspace";
 
@@ -27353,11 +27327,15 @@ function readStageBaseline(
 // A repo that joined the work after the stage's baseline was taken (intent
 // add-repo, a Source Baseline Addition on its INTENT_REPOS_CHANGED row) joins
 // the baseline as it was at the add, so its existing files are nobody's change;
-// so do the workspace files a clone's install wrote (CLONE_WRITES_AT_ROOT). A
-// repo the baseline already lists is never touched; the latest addition for a
-// repo wins. A repo no longer in the work leaves the baseline, as it left the
-// walk (workspaceSourceState walks intentRepos). An addition missing on this
-// machine leaves the baseline missing, as a missing baseline is.
+// so do the workspace files a clone's install, or the install of a repos.json
+// entry for a folder the person named, wrote (CLONE_WRITES_AT_ROOT). A repo of
+// the work cloned since by git itself that no add on the record names (the
+// agent's own clone in a plan step) joins as the commit the clone checked out
+// holds it (clonedRepoListing). A repo the baseline already lists is never touched;
+// the latest addition for a repo wins. A repo no longer in the work leaves the
+// baseline, as it left the walk (workspaceSourceState walks intentRepos). An
+// addition missing on this machine leaves the baseline missing, as a missing
+// baseline is.
 function withRepoBaselineAdditions(
   projectDir: string,
   stageSlug: string,
@@ -27369,7 +27347,24 @@ function withRepoBaselineAdditions(
 ): SourceBaselineResult {
   if (baseline.state !== "ready" || from === null) return baseline;
   const repos = new Set(intentRepos(projectDir, intent, space));
-  const inWork = (repo: string): boolean => repo === "" || repos.size === 0 || repos.has(repo);
+  // Work whose last repo came off (a submodule of the project, intent
+  // remove-repo) walks the project folder, which reads that repo's files at the
+  // folder's own paths: they stay in the baseline there, as they were. `read`
+  // keeps the top-level folders the baseline's walk read (those repos, each
+  // checkout).
+  let read: Set<string> | null = null;
+  if (repos.size === 0) {
+    read = new Set();
+    const listing: WorkspaceSourceListing = new Map();
+    for (const [key, entry] of baseline.listing) {
+      const parsed = splitSourcePathKey(key);
+      const path = parsed === null ? null : parsed.repo === "" ? parsed.path : `${parsed.repo}/${parsed.path}`;
+      listing.set(path === null ? key : `\0${path}`, entry);
+      if (path?.includes("/")) read.add(path.slice(0, path.indexOf("/")));
+    }
+    baseline = { state: "ready", listing };
+  }
+  const inWork = (repo: string): boolean => repo === "" || repos.has(repo);
   const kept: WorkspaceSourceListing = new Map(
     [...baseline.listing].filter(([key]) => inWork(splitSourcePathKey(key)?.repo ?? "")),
   );
@@ -27377,19 +27372,48 @@ function withRepoBaselineAdditions(
     row.event === "INTENT_REPOS_CHANGED" &&
     auditBlockField(row.block, REPO_BASELINE_ADDITION_FIELD) !== null &&
     !attemptEventDefinitelyBefore(row, from)));
-  if (additions.length === 0) return kept.size === baseline.listing.size ? baseline : { state: "ready", listing: kept };
   const listed = new Set([...kept.keys()].map((key) => splitSourcePathKey(key)?.repo ?? ""));
   const joined = new Map<string, WorkspaceSourceListing>();
   const written = new Map<string, string>();
   for (const row of additions) {
+    // The remove that left the work on the project folder: what the walk
+    // before it never read joins as it was then (a folder that was neither a
+    // repo it took off nor a checkout, and a removed submodule's own entry),
+    // less a path a Unit claims, whose write there is the Unit's own.
+    const left = read !== null && auditBlockField(row.block, "Repos") === ""
+      ? new Set((auditBlockField(row.block, "Removed") ?? "").split(",").map((name) => name.trim()))
+      : null;
+    const claimed: SourceClaimModel[] = [];
+    if (left !== null) {
+      const record = recordDir(projectDir);
+      let units: string[] = [];
+      try {
+        units = record === null ? [] : readdirSync(join(record, "construction"));
+      } catch {
+        // Nothing built yet.
+      }
+      for (const unit of units) {
+        const manifest = readUnitSourceManifest(projectDir, "code-generation", unit);
+        if (manifest.ok) claimed.push(manifest);
+      }
+    }
+    const unread = (key: string, path: string): boolean => {
+      if (left === null || read === null || claimed.some((claim) => sourceClaimCovers(key, claim))) return false;
+      const slash = path.indexOf("/");
+      if (slash === -1) return left.has(path);
+      const top = path.slice(0, slash);
+      return !left.has(top) && !read.has(top);
+    };
     const added = readStageBaseline(projectDir, stageSlug, auditBlockField(row.block, REPO_BASELINE_ADDITION_FIELD) ?? "", intent, space);
     if (added.state !== "ready") return added;
-    const cloned = auditBlockField(row.block, "Cloned From") !== null;
+    // A clone's install, or add-repo --path's, wrote repos.json and the two files.
+    const cloned = auditBlockField(row.block, "Cloned From") !== null || auditBlockField(row.block, "Listed At") !== null;
     const byRepo = new Map<string, WorkspaceSourceListing>();
     for (const [key, entry] of added.listing) {
       const parsed = splitSourcePathKey(key);
       const repo = parsed?.repo ?? "";
       if (repo === "") {
+        if (parsed !== null && !kept.has(key) && unread(key, parsed.path)) kept.set(key, entry);
         if (cloned && parsed !== null && CLONE_WRITES_AT_ROOT.has(parsed.path)) written.set(key, entry);
         continue;
       }
@@ -27399,11 +27423,38 @@ function withRepoBaselineAdditions(
     }
     for (const [repo, entries] of byRepo) joined.set(repo, entries);
   }
+  const unlisted = [...repos].sort().filter((repo) => !listed.has(repo) && !joined.has(repo));
+  // A repo an add on the record names joins by that add or not at all, also
+  // when the caller hid its row: the merge chain's opening check reads the work
+  // as it stood at its first landing (currentSwarmSourceMergeChain).
+  const named = new Set(unlisted.length === 0 ? [] : [...rows, ...readAuditShardEvents(projectDir, intent, space)]
+    .filter((row) => row.event === "INTENT_REPOS_CHANGED")
+    .flatMap((row) => ["Added", "Cloned"].flatMap((field) => (auditBlockField(row.block, field) ?? "").split(",")))
+    .map((name) => name.trim()));
+  const arrived = unlisted.filter((repo) => !named.has(repo)).flatMap((repo) => {
+    const dir = repoDir(projectDir, repo);
+    const cloned = isGitRepoDir(dir)
+      ? clonedRepoListing(dir, (commit, followLinks) => {
+        const failure = lastSourceFailure;
+        try {
+          return gitCommitSourceListing(dir, commit, rootCarriesWorkspaceShell(projectDir, dir), followLinks);
+        } finally {
+          lastSourceFailure = failure;
+        }
+      })
+      : null;
+    return cloned === null ? [] : [new Map([...cloned].map(([key, entry]) => [`${repo}${key}`, entry]))];
+  });
+  if (additions.length === 0 && arrived.length === 0) {
+    return kept.size === baseline.listing.size ? baseline : { state: "ready", listing: kept };
+  }
   const listing: WorkspaceSourceListing = new Map(kept);
   for (const entries of joined.values()) for (const [key, entry] of entries) listing.set(key, entry);
+  for (const entries of arrived) for (const [key, entry] of entries) listing.set(key, entry);
   for (const [key, entry] of written) listing.set(key, entry);
   return { state: "ready", listing };
 }
+export { withRepoBaselineAdditions };
 
 // What a clone's install writes at the workspace root: repos.json and
 // workspace-sync's two generated files.
@@ -27485,14 +27536,16 @@ const NON_REPO_WORKSPACE_DIRS = new Set([
   "node_modules",
 ]);
 
-/** Unrecorded recovery candidates must be real immediate children, not symlinks or junctions. */
+/** Recovery candidates must be real checkouts, not symlinks or junctions: an
+ * immediate child, or the path repos.json gives the repo. */
 export function isWorkspaceRepoDir(projectDir: string, name: string): boolean {
   if (basename(name) !== name || name === "." || name === "..") return false;
-  const dir = join(projectDir, name);
+  const mapped = readWorkspaceRepos(projectDir).entries.get(name)?.path !== undefined;
+  const dir = repoDir(projectDir, name);
   try {
     const stat = lstatSync(dir);
     return !stat.isSymbolicLink() && stat.isDirectory() &&
-      realpathSync(dir) === join(realpathSync(projectDir), name) && isGitRepoDir(dir);
+      (mapped || realpathSync(dir) === join(realpathSync(projectDir), name)) && isGitRepoDir(dir);
   } catch {
     return false;
   }
@@ -27526,9 +27579,12 @@ export function discoverSiblingRepos(projectDir: string, leftOut = false): strin
 }
 
 // Resolve the repo set for a new intent at creation: an explicit `--repos a,b` set
-// wins (authoritative when the user names them); absent it, sibling auto-discovery
-// supplies the default. Each name is validated. Returns [] when neither yields a
-// repo (→ no repos row → lone-repo inference). Throws on an invalid explicit name.
+// wins (authoritative when the user names them); absent it, the repos repos.json
+// declares that are on disk, wherever their path puts them, plus every other
+// immediate child repo. A workspace whose only repo is the workspace itself
+// (`"path": "."`) records none, as a one-repo workspace always has. Each name is
+// validated. Returns [] when nothing yields a repo (→ no repos row → lone-repo
+// inference). Throws on an invalid explicit name.
 export function resolveIntentRepoSet(
   projectDir: string,
   explicitReposCsv?: string,
@@ -27547,7 +27603,13 @@ export function resolveIntentRepoSet(
     }
     return [...new Set(names)].sort();
   }
-  return discoverSiblingRepos(projectDir);
+  const declared = [...readWorkspaceRepos(projectDir).entries.keys()]
+    .filter((name) => isGitRepoDir(repoDir(projectDir, name)));
+  const declaredDirs = new Set(declared.map((name) => resolvePath(repoDir(projectDir, name))));
+  const found = discoverSiblingRepos(projectDir)
+    .filter((name) => declared.includes(name) || !declaredDirs.has(resolvePath(projectDir, name)));
+  const repos = [...new Set([...declared, ...found])].sort();
+  return repos.length === 1 && repoIsWorkspace(projectDir, repos[0]) ? [] : repos;
 }
 
 // The recorded repo set for an intent (its intents.json row's `repos`), or [] when
@@ -27597,38 +27659,6 @@ export interface UnitsRepoChange {
   current: string[];
   added: string[];
   removed: string[];
-}
-
-export function unitsRepoChange(
-  projectDir: string,
-  stateContent: string,
-  intent?: string,
-  space?: string,
-): UnitsRepoChange | null {
-  if (parseCheckboxes(stateContent).find((box) => box.slug === "units-generation")?.state !== "completed") return null;
-  const events = readAuditShardEvents(projectDir, intent, space);
-  const approval = sortAttemptEvents(events.filter((row) =>
-    row.event === "STAGE_COMPLETED" && auditBlockField(row.block, "Stage") === "units-generation")).at(-1);
-  if (approval === undefined) return null;
-  const current = intentRepos(projectDir, intent, space);
-  const approved = new Set(current);
-  // A row in the same second on another shard counts as after the approval.
-  for (const row of sortAttemptEvents(events.filter((candidate) =>
-    candidate.event === "INTENT_REPOS_CHANGED" && !attemptEventDefinitelyBefore(candidate, approval))).reverse()) {
-    for (const name of parseRefsList(auditBlockField(row.block, "Added") ?? "")) approved.delete(name);
-    for (const name of parseRefsList(auditBlockField(row.block, "Removed") ?? "")) approved.add(name);
-  }
-  const before = [...approved].sort();
-  const added = current.filter((name) => !approved.has(name));
-  const removed = before.filter((name) => !current.includes(name));
-  if (added.length === 0 && removed.length === 0) return null;
-  const change = { approvedAt: approval.timestamp, approved: before, current, added, removed };
-  const accepted = unitsRepoChangeAcceptance(change, "");
-  return events.some((row) =>
-      row.event === "CHANGE_ACCEPTED" && auditBlockField(row.block, "Checkpoint") === accepted.checkpoint &&
-      auditBlockField(row.block, "Recorded") === accepted.recorded && auditBlockField(row.block, "Current") === accepted.current)
-    ? null
-    : change;
 }
 
 function repoChangeWords(change: UnitsRepoChange): string {
@@ -27682,14 +27712,15 @@ export function clearUnitsReposAsked(projectDir: string): void {
   clearEngineAskMark(projectDir, UNITS_REPOS_ASK);
 }
 
-// Teams each owning a Unit need the code in this project's own repo, so work
-// with recorded repos is built by one session for now. What the person hears,
-// from the engine as Construction starts and from the ownership setter alike.
+// Teams build Units across repos when the workspace is in git (its origin is
+// where the Units are given out); work with recorded repos in a workspace that
+// is not is built by one session. What the person hears, from the engine as
+// Construction starts and from the ownership setter alike.
 export function teamsAcrossReposLine(repoCount: number, unitCount?: number): string {
   const where = repoCount === 1 ? "This work's code is in a repo of its own" : `This work spans ${repoCount} repos`;
   const units = unitCount === undefined ? "its Units" : `its ${unitCount} Units`;
-  return `${where}, so this session builds ${units}: teams each owning a Unit is not available yet for ` +
-    "work across repos.";
+  return `${where} and this workspace is not a git repository, so this session builds ${units}: to leave them ` +
+    "open for a person or a team to take, put the workspace in git first.";
 }
 
 /** Recovery operates exactly where the framework recorded parking this slug;
@@ -27723,8 +27754,9 @@ export function recoveryRepoCandidates(
       const key = `${space}\0${intent}`;
       if (!checkedIntents.has(key)) {
         checkedIntents.add(key);
+        // The workspace listed at "." under a name is the root (null), never a second candidate.
         for (const repo of intentRepos(projectDir, intent, space)) {
-          if (isValidRepoName(repo) && isWorkspaceRepoDir(projectDir, repo)) candidates.set(repo, null);
+          if (isValidRepoName(repo) && isWorkspaceRepoDir(projectDir, repo) && !repoIsWorkspace(projectDir, repo)) candidates.set(repo, null);
         }
       }
     }
@@ -27732,7 +27764,7 @@ export function recoveryRepoCandidates(
     const repo = auditBlockField(row.block, "Repo");
     const slug = auditBlockField(row.block, "Bolt slug");
     if (repo === null || slug === null || validateBoltSlug(slug) !== null ||
-      candidates.get(repo) === null || !isRecordedRepo(repo)) continue;
+      candidates.get(repo) === null || !isRecordedRepo(repo) || repoIsWorkspace(projectDir, repo)) continue;
     const slugs = candidates.get(repo) ?? new Set<string>();
     slugs.add(slug);
     candidates.set(repo, slugs);
@@ -27761,17 +27793,13 @@ export interface RepoResolution {
 //     of the set.
 // Throws (string message) on any disambiguation failure so the tool can surface it.
 //
-// A repo NAME becomes a working DIRECTORY through repoDir (an immediate child of
-// the workspace root). That is right for a multi-repo workspace and wrong whenever
-// the workspace root IS the repository, where no such child exists — so the
-// resolved cwd is verified rather than returned unchecked, and the caller gets a
-// message naming the path instead of a downstream git failure in a missing dir.
+// A repo NAME becomes a working DIRECTORY through repoDir. A checkout missing
+// there is said with the way forward and the path, instead of a downstream git
+// failure in a missing dir.
 function repoCwdOrThrow(projectDir: string, repoName: string): string {
   const cwd = repoDir(projectDir, repoName);
   if (existsSync(cwd)) return cwd;
-  throw new Error(
-    `Repo "${repoName}" resolves to ${cwd}, which does not exist. A recorded repo (or --repo) names a checkout that must be an immediate child of the workspace root. If the workspace root IS the repository, record no repos and pass no --repo.`,
-  );
+  throw new Error(`${repoNotThereLine(projectDir, repoName)} (${cwd})`);
 }
 
 export function resolveConstructionRepo(
@@ -27826,26 +27854,6 @@ export function resolveConstructionRepo(
 // agent-consumed paths from backtick templates and take no projectDir — the
 // absolute, projectDir-keyed shape here is incompatible with them. They re-root
 // via relativeRecordDir() threaded from the engine instead.
-
-// The record-tree ROOT for a project: the per-intent record dir when an intent
-// resolves, else the bare space record root (aidlc/spaces/<sp>/intents/). Every
-// family helper below joins under this so the whole tree moves with the intent in
-// lockstep. Stays total (never throws) so the hooks that call the family at
-// module top on a pre-creation shell don't crash.
-export function docsRoot(projectDir: string, intent?: string, space?: string): string {
-  const resolved = resolveRecordDir(projectDir, intent, space);
-  return resolved.dir ?? spaceRecordRoot(projectDir, resolved.space);
-}
-
-// All record-local framework state lives here. Review audit references retain
-// their exact legacy paths; sensors, hook health, and summary authorizations
-// have read-only directory fallbacks, and source-review snapshots fall back per
-// file (sourceSnapshotReadPath). Everything else is
-// transient or derived and is rebuilt at the new path without a fallback.
-// These helpers never create directories.
-export function engineDir(projectDir: string, intent?: string, space?: string): string {
-  return engineDirFor(docsRoot(projectDir, intent, space));
-}
 
 function engineReadDirFor(recordRoot: string, current: string, legacyName: string): string {
   const legacy = join(recordRoot, legacyName);
@@ -27920,31 +27928,43 @@ export function projectSettingsRepair(distribution: string): string {
   const source = invoke === "aidlc"
     ? ""
     : ` --from <the runtime/${distribution} root you copied from>`;
-  return `run \`${invoke} config --harness ${distribution}${source}\` to put back AI-DLC's hooks (your own hooks are kept)`;
+  return `run \`${invoke} config --harness ${typedHarnessName(distribution)}${source}\` to put back AI-DLC's hooks (your own hooks are kept)`;
 }
 
-// Missing, or there and not valid JSON (read as doctor reads it); null for a
-// valid file and for one that cannot be opened for another reason, which the
-// lines would not describe. Never throws: both callers run it outside a try.
-function registrationFault(path: string): "missing" | "invalid" | null {
-  let text: string;
+/**
+ * The harness's line for its hook registration file when that file is
+ * missing, not valid JSON, or valid and running none of AI-DLC's hooks (read
+ * through doctor's walk), with doctor's repair in it and `<entry>` left for
+ * the caller; null for a file that runs them, whatever else switches them off,
+ * for one that cannot be opened for another reason, which the lines would not
+ * describe, and for a harness that declares none (only Claude Code does). No
+ * setting brings those hooks back, so this line comes first. Never throws.
+ */
+export function registrationFault(projectDir?: string): string | null {
+  const registration = hookActivation()?.registration;
+  if (!registration) return null;
+  const project = resolveProjectDir(projectDir);
+  let fault: "missing" | "invalid" | "unwired" | null = null;
   try {
-    text = readFileSync(path, "utf-8");
+    const parsed = JSON.parse(withoutBom(readFileSync(join(project, registration.file), "utf-8")));
+    // AI-DLC's status line is not a hook and writes no heartbeat.
+    if (claudeSettingsHookTargets(project, parsed).every((target) => target === "statusline")) fault = "unwired";
   } catch (error) {
-    return (error as NodeJS.ErrnoException).code === "ENOENT" ? "missing" : null;
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code === "ENOENT") fault = "missing";
+    else if (error instanceof SyntaxError) fault = "invalid";
   }
-  try {
-    JSON.parse(withoutBom(text));
-    return null;
-  } catch {
-    return "invalid";
-  }
+  return fault === null
+    ? null
+    : registration[fault].replaceAll("<repair>", projectSettingsRepair(runtimeHarnessName(project, harnessDir())));
 }
 
 /** The doctor's recovery sentence for hooks that stopped firing, per harness. */
 export function hookExecutionRecoveryText(projectDir?: string): string {
   const startedInside = startedInsideProjectStep(projectDir);
   if (startedInside !== null) return startedInside;
+  const faultLine = registrationFault(projectDir);
+  if (faultLine !== null) return fillHookActivationText(faultLine, projectDir);
   const declared = hookActivation()?.recovery;
   if (declared) return fillHookActivationText(declared, projectDir);
   return HOOK_EXECUTION_RECOVERY_OTHER;
@@ -27997,26 +28017,27 @@ const HOOKS_OFF_AGENT_RULES =
 /**
  * What the agent does, then the one line it shows the person, when this
  * harness's hooks are not running here; null for a harness that declares no
- * such step. `next` stops with it before any work, and a refusal for a reply
- * that was not recorded carries it. `keep` is the stop's: asked only when the
- * step has the person type the entry in a new chat, it keeps the stopped
- * command and returns its id, or null to leave the entry bare.
+ * such step. `next` stops with it before any work, a refusal for a reply that
+ * was not recorded carries it, and a save-again refusal of the summary evidence
+ * (checkSummaryConfirmationEvidence) gives it in place of the save, with no
+ * question waiting. `keep` is the stop's: asked only when the step has the
+ * person type the entry in a new chat, it keeps the stopped command and returns
+ * its id, or null to leave the entry bare.
  */
 export function hooksOffAgentStep(projectDir?: string, next?: string, keep?: () => string | null): string | null {
   const activation = hookActivation();
-  if (!activation?.agentStep) return null;
+  // A tree the engine only guessed is the person's tool would name another tool's step.
+  if (!activation?.agentStep || harnessIsAGuess()) return null;
   const project = resolveProjectDir(projectDir);
   // Started in a folder inside the project, no file or setting brings the
   // hooks back: the one step is to start the tool in the project folder.
   const startedInside = startedInsideProjectLine(project);
-  const registration = activation.registration;
-  const fault = startedInside === null && registration ? registrationFault(join(project, registration.file)) : null;
+  const faultLine = startedInside === null ? registrationFault(project) : null;
   let step: string;
   if (startedInside !== null) {
     step = `Show the person this line and end your turn: "${startedInside}"`;
-  } else if (registration && fault) {
-    const line = registration[fault].replaceAll("<repair>", projectSettingsRepair(runtimeHarnessName(project, harnessDir())));
-    step = `Show the person this line and end your turn: "${line}"`;
+  } else if (faultLine !== null) {
+    step = `Show the person this line and end your turn: "${faultLine}"`;
   } else {
     // Through a link the agent would change a file outside the project.
     const edits = activation.agentStepEdits;
@@ -28053,7 +28074,7 @@ export function commandAtPersonsTerminal(env: NodeJS.ProcessEnv = process.env): 
 
 // Both ends of this command are a terminal. On its own this says nothing about
 // who typed it: an IDE runs its agent's commands in a terminal too.
-function atATerminal(env: NodeJS.ProcessEnv): boolean {
+export function atATerminal(env: NodeJS.ProcessEnv = process.env): boolean {
   return (process.stdin.isTTY === true && process.stdout.isTTY === true) || env.AIDLC_TEST_CONFIG_TTY === "1";
 }
 
@@ -28126,7 +28147,7 @@ function plainProjectFile(projectDir: string, rel: string): boolean {
   try {
     const path = assertNoSymlinkInChainOrThrow(realpathSync(projectDir), rel);
     const stat = lstatSync(path, { throwIfNoEntry: false });
-    return stat === undefined || (stat.isFile() && stat.nlink === 1);
+    return stat === undefined || (stat.isFile() && singleOrSyncUploadLinked(path, stat));
   } catch {
     return false;
   }
@@ -28398,9 +28419,6 @@ export function stopHookDir(projectDir: string, intent?: string, space?: string)
 // markers describe one workflow's turn shape, so they travel with the intent.
 // Already covered by the shipped `aidlc/spaces/*/intents/*/.aidlc-*` gitignore
 // rule, so neither marker is ever committed.
-export function humanTurnMarkerPath(projectDir: string, intent?: string, space?: string): string {
-  return join(engineDir(projectDir, intent, space), "human-turn");
-}
 export function engineTouchMarkerPath(projectDir: string, intent?: string, space?: string): string {
   return join(engineDir(projectDir, intent, space), "engine-touch");
 }
@@ -29001,10 +29019,14 @@ export function gateWordsSinceUnitReview(
     .filter((message) => message.offset > floor && message.offset <= ceiling && !isNonAnswer(message.text));
   if (taken.length === 0) return null;
   const bytes = (at: number): number => Buffer.byteLength(content.slice(0, at), "utf-8");
-  return taken.map((message) => {
+  // Words kept for a turn a HOST_TURN took back (withdrawnTurnPositions) were never theirs.
+  const blocks = auditShardBlocks(content);
+  const takenBack = new Set([...withdrawnTurnPositions(blocks)].map((pos) => auditBlockField(blocks[pos], "Message Id")));
+  const replies = taken.map((message) => {
     const id = turns.findLast((span) => message.offset > bytes(span.start) && message.offset <= bytes(span.end))?.id;
     return { ...(id === undefined ? {} : { messageId: id }), words: message.text };
-  });
+  }).filter((reply) => reply.messageId === undefined || !takenBack.has(reply.messageId));
+  return replies.length === 0 ? null : replies;
 }
 
 // Whether the person replied to the stage's approval question as it was last
@@ -29025,7 +29047,7 @@ export function personRepliedSincePresentation(
   }
   const from = gatePresentationStart(content, gate, { answeredBy: true });
   if (from === null) return null;
-  return auditShardBlocks(content.slice(from))
+  return auditShardTurnBlocks(content.slice(from))
     .some((block) => isReplyTurn({ event: auditBlockField(block, "Event") ?? "", block }));
 }
 
@@ -29069,7 +29091,7 @@ function turnSinceGateShown(
   }
   const from = gatePresentationStart(content, gate, { firstShowing: true });
   if (from === null) return null;
-  return auditShardBlocks(content.slice(from))
+  return auditShardTurnBlocks(content.slice(from))
     .some((block) => which({ event: auditBlockField(block, "Event") ?? "", block }));
 }
 
@@ -29505,7 +29527,7 @@ export function keptRepliesSinceStageStart(
       answers = [];
     } else if (
       MESSAGE_SPENDING_EVENTS.has(row.event) || GATE_WORDS_SPENT_BY.has(row.event) ||
-      (row.event === "UNIT_SKIPPED" && auditBlockField(row.block, "Reason") === PERSON_ASKED_SKIP_REASON)
+      (row.event === "UNIT_SKIPPED" && isPersonAskedSkipReason(auditBlockField(row.block, "Reason")))
     ) {
       from = index;
     } else if (row.event === "QUESTION_ANSWERED" && ours) {
@@ -29556,44 +29578,17 @@ export function reviewerDispatchPath(projectDir: string, intent?: string, space?
 // Freshness window for the reviewer dispatch record. The scope hook honours a
 // record only while its mtime is younger than this; an older record is an
 // orphan (a session that crashed between dispatch and verdict) and is ignored
-// plus best-effort cleaned up — the same staleness discipline as the compose
-// marker. 6h: the worst observed pre-fix review ran ~3h, so the window covers
-// the pathological case with margin while still bounding a crashed review.
+// plus best-effort cleaned up. 6h: the worst observed pre-fix review ran ~3h,
+// so the window covers the pathological case with margin while still bounding
+// a crashed review.
 export const REVIEWER_DISPATCH_TTL_MS = 6 * 60 * 60 * 1000;
 
-// `<projectDir>/aidlc/.aidlc-compose-pending`: the in-flight compose gate
-// marker the conductor writes before presenting the approve/edit/reject gate
-// and deletes on resolve. It lives at the WORKSPACE level (not a per-intent
-// record) so a single spelling is shared by the Stop-hook carve-out (which
-// honours it as a turn-stop signal) and the doctor probe (which flags an
-// orphaned one). Hoisted here so the path is spelled once.
-export function composeMarkerPath(projectDir: string): string {
-  return join(projectDir, "aidlc", ".aidlc-compose-pending");
-}
-export const UNIT_PARKED_FILE = ".aidlc-unit-parked";
-export const CLAIM_GENERATIONS_FILE = ".aidlc-claim-generations.json";
-export const UNIT_PARTICIPANT_FILE = ".aidlc-unit-participant";
-export const CLAIM_REGISTRY_CACHE_FILE = ".aidlc-claim-registry.json";
-export const UNIT_RELEASE_PENDING_FILE = ".aidlc-unit-releases";
-export const UNIT_MERGE_DIR = ".aidlc-unit-merges";
-
-export interface CachedUnitClaim {
-  status: "claimed" | "released";
-  owner: string;
-  generation: number;
-  nonce: string;
-  ref: string;
-  oid: string;
-  observed_at?: string;
-}
-
-export interface UnitClaimRegistryCache {
-  version: 1;
-  space: string;
-  intent_uuid: string;
-  claims: Record<string, CachedUnitClaim>;
-  warning?: string;
-}
+// This checkout's Unit files, under aidlc/.aidlc-engine/ (workspaceEngineFile).
+export const UNIT_PARKED_FILE = "units/parked";
+export const CLAIM_GENERATIONS_FILE = "units/claim-generations.json";
+export const UNIT_PARTICIPANT_FILE = "units/participant";
+export const UNIT_RELEASE_PENDING_FILE = "units/releases";
+export const UNIT_MERGE_DIR = "units/merges";
 
 export interface UnitMergeEvidence {
   stages_expected: string[];
@@ -29604,9 +29599,14 @@ export interface UnitMergeEvidence {
   gates_approved: string[];
   reviewers_expected: string[];
   reviewers_ready: string[];
-  // Reviewed stages the person approved after a NOT-READY review; written only
-  // when there is one, so evidence pinned before it compares the same.
-  reviewers_approved_over_concerns?: string[];
+  // Reviewed stages the person approved with a finding open, or after a
+  // NOT-READY review, each with the findings that approval recorded on its
+  // documents; written only when there is one, so evidence pinned before it
+  // compares the same.
+  reviewers_approved_over_concerns?: Array<{
+    stage: string;
+    findings: Array<{ id: string; severity?: string; status: string }>;
+  }>;
   plan_fingerprint: string | null;
   artifact_paths: string[];
   audit_shards: string[];
@@ -29665,19 +29665,15 @@ export interface UnitMergeTransaction {
 }
 
 export function unitParkedPath(projectDir: string): string {
-  return join(workspaceRoot(projectDir), UNIT_PARKED_FILE);
+  return workspaceEngineFile(projectDir, UNIT_PARKED_FILE);
 }
 
 export function claimGenerationsPath(projectDir: string): string {
-  return join(workspaceRoot(projectDir), CLAIM_GENERATIONS_FILE);
+  return workspaceEngineFile(projectDir, CLAIM_GENERATIONS_FILE);
 }
 
 export function unitParticipantPath(projectDir: string): string {
-  return join(workspaceRoot(projectDir), UNIT_PARTICIPANT_FILE);
-}
-
-export function claimRegistryCachePath(projectDir: string): string {
-  return join(workspaceRoot(projectDir), CLAIM_REGISTRY_CACHE_FILE);
+  return workspaceEngineFile(projectDir, UNIT_PARTICIPANT_FILE);
 }
 
 function identityScopedUnitPath(
@@ -29701,7 +29697,7 @@ function identityScopedUnitPath(
       throw new Error(`Invalid ${label} path segment "${value}".`);
     }
   }
-  return join(workspaceRoot(projectDir), root, resolvedSpace, resolvedIntent, `${unit}.json`);
+  return workspaceEnginePath(projectDir, ...root.split("/"), resolvedSpace, resolvedIntent, `${unit}.json`);
 }
 
 export function unitReleasePendingPath(
@@ -29863,12 +29859,7 @@ export function unitMergeTransactionsForIdentity(
   space: string,
   intentUuid: string,
 ): UnitMergeTransaction[] {
-  const dir = join(
-    workspaceRoot(projectDir),
-    UNIT_MERGE_DIR,
-    space,
-    intentUuid,
-  );
+  const dir = workspaceEnginePath(projectDir, ...UNIT_MERGE_DIR.split("/"), space, intentUuid);
   let files: string[];
   try {
     files = readdirSync(dir)
@@ -29953,67 +29944,15 @@ export function clearClaimGeneration(projectDir: string, unit: string): void {
   );
 }
 
-export function readUnitClaimRegistryCache(
-  projectDir: string,
-): UnitClaimRegistryCache | null {
-  try {
-    const parsed = JSON.parse(
-      readFileSync(claimRegistryCachePath(projectDir), "utf-8"),
-    ) as Partial<UnitClaimRegistryCache>;
-    if (
-      parsed.version !== 1 ||
-      typeof parsed.space !== "string" ||
-      typeof parsed.intent_uuid !== "string" ||
-      parsed.claims === null ||
-      typeof parsed.claims !== "object" ||
-      Array.isArray(parsed.claims)
-    ) {
-      return null;
-    }
-    const claims: Record<string, CachedUnitClaim> = {};
-    for (const [unit, value] of Object.entries(parsed.claims)) {
-      if (value === null || typeof value !== "object" || Array.isArray(value)) {
-        return null;
-      }
-      const claim = value as Partial<CachedUnitClaim>;
-      if (
-        (claim.status !== "claimed" && claim.status !== "released") ||
-        typeof claim.owner !== "string" ||
-        !Number.isInteger(claim.generation) ||
-        (claim.generation ?? 0) < 1 ||
-        typeof claim.nonce !== "string" ||
-        typeof claim.ref !== "string" ||
-        typeof claim.oid !== "string" ||
-        (
-          claim.observed_at !== undefined &&
-          typeof claim.observed_at !== "string"
-        )
-      ) {
-        return null;
-      }
-      claims[unit] = claim as CachedUnitClaim;
-    }
-    return {
-      version: 1,
-      space: parsed.space,
-      intent_uuid: parsed.intent_uuid,
-      claims,
-      ...(typeof parsed.warning === "string" && parsed.warning
-        ? { warning: parsed.warning }
-        : {}),
-    };
-  } catch {
-    return null;
-  }
-}
-
 export function writeUnitClaimRegistryCache(
   projectDir: string,
   cache: UnitClaimRegistryCache,
 ): void {
+  // The addresses a person said a plan is in ride the same file (saidPlans).
+  const said = saidPlans(projectDir);
   writeFileAtomic(
     claimRegistryCachePath(projectDir),
-    `${JSON.stringify(cache, null, 2)}\n`,
+    `${JSON.stringify(said.length > 0 ? { ...cache, said_plans: said } : cache, null, 2)}\n`,
   );
 }
 
@@ -30027,25 +29966,6 @@ interface ClaimRegistryPayload {
 
 const LIVE_CLAIM_PAYLOADS = new Map<string, ClaimRegistryPayload | null>();
 
-function claimRegistryGit(
-  projectDir: string,
-  args: string[],
-  options: { localOnly?: boolean } = {},
-): { ok: boolean; stdout: string; stderr: string } {
-  const result = spawnSync("git", args, {
-    cwd: projectDir,
-    encoding: "utf-8",
-    env: options.localOnly
-      ? { ...process.env, GIT_NO_LAZY_FETCH: "1" }
-      : process.env,
-  });
-  return {
-    ok: result.status === 0,
-    stdout: result.stdout ?? "",
-    stderr: result.stderr ?? "",
-  };
-}
-
 function claimRegistryRemote(projectDir: string): string | null {
   const remoteResult = claimRegistryGit(projectDir, ["remote"]);
   if (!remoteResult.ok) {
@@ -30058,6 +29978,8 @@ function claimRegistryRemote(projectDir: string): string | null {
   if (remotes.includes("origin")) return "origin";
   if (remotes.length === 0) return null;
   if (remotes.length === 1) return remotes[0];
+  const own = ownRemoteAmong(projectDir, remotes);
+  if (own !== null) return own;
   throw new Error(
     `Unit claim registry read failed: multiple remotes (${remotes.join(", ")}) and no origin.`,
   );
@@ -30067,7 +29989,7 @@ function claimRegistryTips(
   projectDir: string,
   intentUuid: string,
 ): Array<{ oid: string; ref: string }> {
-  const prefix = `refs/heads/claim/${idSuffix(intentUuid)}/`;
+  const prefix = claimsOnRemote(true, idSuffix(intentUuid));
   const remote = claimRegistryRemote(projectDir);
   const found = remote
     ? claimRegistryGit(projectDir, ["ls-remote", remote, `${prefix}*`])
@@ -30094,22 +30016,14 @@ function claimPayloadAtTip(
 ): ClaimRegistryPayload {
   const remote = claimRegistryRemote(projectDir);
   const localOnly = { localOnly: true };
+  const prefix = claimPrefixOf(projectDir);
   const hasCommit = (): boolean =>
     claimRegistryGit(
       projectDir,
       ["cat-file", "-e", `${tip.oid}^{commit}`],
       localOnly,
     ).ok;
-  const payloadBlob = (): string | null => {
-    const found = claimRegistryGit(
-      projectDir,
-      ["rev-parse", `${tip.oid}:.aidlc-unit-claim.json`],
-      localOnly,
-    );
-    return found.ok && /^[0-9a-f]{40}$/.test(found.stdout.trim())
-      ? found.stdout.trim()
-      : null;
-  };
+  const payloadBlob = (): string | null => claimBlobAt(projectDir, tip.oid, prefix)?.blob ?? null;
   const hasBlob = (blob: string | null): boolean =>
     blob !== null &&
     claimRegistryGit(projectDir, ["cat-file", "-e", blob], localOnly).ok;
@@ -30145,16 +30059,12 @@ function claimPayloadAtTip(
         "the partial clone is missing the claim payload blob.",
     );
   }
-  const shown = claimRegistryGit(
-    projectDir,
-    ["show", `${tip.oid}:.aidlc-unit-claim.json`, "--"],
-    localOnly,
-  );
-  if (!shown.ok) {
+  const shown = readClaimAt(projectDir, tip.oid, prefix);
+  if (!shown) {
     throw new Error(`Unit claim registry payload is unreadable at ${tip.ref}.`);
   }
   try {
-    const payload = JSON.parse(shown.stdout) as Record<string, unknown>;
+    const payload = JSON.parse(shown.text) as Record<string, unknown>;
     if (
       (payload.status !== "claimed" && payload.status !== "released") ||
       payload.intent_uuid !== intentUuid ||
@@ -30182,7 +30092,7 @@ function liveClaimPayload(
   if (LIVE_CLAIM_PAYLOADS.has(cacheKey)) {
     return LIVE_CLAIM_PAYLOADS.get(cacheKey) ?? null;
   }
-  const ref = `refs/heads/claim/${idSuffix(intentUuid)}/${unit}`;
+  const ref = claimBranchRef(idSuffix(intentUuid), unit);
   const tip = claimRegistryTips(projectDir, intentUuid).find(
     (candidate) => candidate.ref === ref,
   );
@@ -30213,7 +30123,9 @@ export function invalidateLiveClaimPayloadCache(
   }
 }
 
-export function hasAnyUnitClaimRefs(projectDir: string): boolean {
+// Any claim of the active work here, of either flow's kind (claimHere); with
+// `onBranchesOnly`, main's flow's own claim branches alone.
+export function hasAnyUnitClaimRefs(projectDir: string, onBranchesOnly = false): boolean {
   const localOnly = { localOnly: true };
   if (!claimRegistryGit(projectDir, ["rev-parse", "--git-dir"], localOnly).ok) {
     return false;
@@ -30224,30 +30136,20 @@ export function hasAnyUnitClaimRefs(projectDir: string): boolean {
   const id8 = idSuffix(intentUuid);
   const local = claimRegistryGit(
     projectDir,
-    [
-      "for-each-ref",
-      "--format=%(refname)",
-      "refs/heads/claim/",
-      "refs/remotes/",
-    ],
+    ["for-each-ref", "--format=%(refname)", ...CLAIM_REF_FOLDERS],
     localOnly,
   );
   if (!local.ok) return false;
-  if (
-    local.stdout
-      .split(/\r?\n/)
-      .some((ref) =>
-        ref.startsWith(`refs/heads/claim/${id8}/`) ||
-        new RegExp(`^refs/remotes/[^/]+/claim/${escapeRegex(id8)}/`).test(ref)
-      )
-  ) {
-    return true;
-  }
+  const ours = (ref: string): boolean => {
+    const here = claimHere(ref);
+    return here !== null && here.id8 === id8 && (!onBranchesOnly || here.onBranches);
+  };
+  if (local.stdout.split(/\r?\n/).some(ours)) return true;
   const cache = readUnitClaimRegistryCache(projectDir);
   return !!cache &&
     cache.space === space &&
     cache.intent_uuid === intentUuid &&
-    Object.keys(cache.claims).length > 0;
+    Object.values(cache.claims).some((claim) => !onBranchesOnly || claimHere(claim.ref)?.onBranches === true);
 }
 
 export function writeUnitScopeStamp(
@@ -30297,64 +30199,6 @@ export function worktreeClaimBoundaryMatches(
   return main;
 }
 
-// The one check that team Unit fan-out is active: a claim of the active intent
-// still says `claimed`, a landed Unit's included (land never releases it). The
-// guard below and `next` in an unscoped team checkout (aidlc-orchestrate.ts,
-// routeNext) both read it, so `next` never hands out Unit work the guard refuses.
-export function cachedClaimFanoutActive(projectDir: string): boolean {
-  const cache = readUnitClaimRegistryCache(projectDir);
-  const space = activeSpace(projectDir);
-  const intentUuid = activeIntentUuid(projectDir, space);
-  if (!intentUuid) return false;
-  if (
-    cache &&
-    cache.space === space &&
-    cache.intent_uuid === intentUuid &&
-    Object.values(cache.claims).some((claim) => claim.status === "claimed")
-  ) {
-    return true;
-  }
-  const id8 = idSuffix(intentUuid);
-  const refs = claimRegistryGit(projectDir, [
-    "for-each-ref",
-    "--format=%(objectname) %(refname)",
-    "refs/heads/claim/",
-    "refs/remotes/",
-  ], { localOnly: true });
-  if (!refs.ok) return false;
-  for (const line of refs.stdout.split(/\r?\n/).filter(Boolean)) {
-    const [oid, ref] = line.trim().split(/\s+/, 2);
-    if (
-      !oid ||
-      !ref ||
-      (
-        !ref.startsWith(`refs/heads/claim/${id8}/`) &&
-        !new RegExp(`^refs/remotes/[^/]+/claim/${escapeRegex(id8)}/`).test(ref)
-      )
-    ) {
-      continue;
-    }
-    const shown = claimRegistryGit(
-      projectDir,
-      ["show", `${oid}:.aidlc-unit-claim.json`, "--"],
-      { localOnly: true },
-    );
-    if (!shown.ok) continue;
-    try {
-      const payload = JSON.parse(shown.stdout) as Record<string, unknown>;
-      if (
-        payload.intent_uuid === intentUuid &&
-        payload.status === "claimed"
-      ) {
-        return true;
-      }
-    } catch {
-      // Malformed local claim refs are handled by notice composition.
-    }
-  }
-  return false;
-}
-
 export function validateLiveUnitScope(
   projectDir: string,
   requestedUnit?: string,
@@ -30364,9 +30208,14 @@ export function validateLiveUnitScope(
   if (!isTeamUnitOwnership(state)) return null;
   const stamp = applicableTeamUnitScopeStamp(pd, state);
   if (!stamp) {
-    if (cachedClaimFanoutActive(pd)) {
+    if (cachedClaimFanoutActive(pd, state)) {
+      const held = unitsHeldHere(pd);
+      if (held && (requestedUnit === undefined || held.has(requestedUnit))) return null;
       throw new Error(
-        "This checkout holds no Unit claim, so no Unit's work runs here; a Unit is worked here once it is " +
+        (held
+          ? `This checkout works ${[...held].map((unit) => `Unit "${unit}"`).join(", ")} without a claim, and no other ` +
+            "Unit's work runs here; another Unit is worked here once it is "
+          : "This checkout holds no Unit claim, so no Unit's work runs here; a Unit is worked here once it is ") +
           `claimed with \`${entrySkillInvocation()} --claim <unit> --team <label>\`.`,
       );
     }
@@ -30451,6 +30300,13 @@ export function requireLiveClaimForTeamUnit(
   }
   const stamp = applicableTeamUnitScopeStamp(pd, state);
   if (!stamp) {
+    // A Unit this checkout walks without a claim is its own, as the walking
+    // skeleton on main is (#3610): for the active work, however the caller
+    // names it (a fork and a merge name its space).
+    const space = activeSpace(pd);
+    const activeWork = (!selector.space || selector.space === space) &&
+      (!selector.intent || selector.intent === activeIntent(pd, space) || selector.intent === activeIntentUuid(pd, space));
+    if (activeWork && unitsHeldHere(pd)?.has(unit)) return null;
     throw new Error(
       `Unit Ownership: team requires a live claim for Unit "${unit}" before fork or lifecycle work.`,
     );
@@ -30581,6 +30437,8 @@ export function unitMergedReceipts(
     if (row.event !== "UNIT_MERGED") continue;
     const unit = auditBlockField(row.block, "Unit");
     if (!unit || !eventMatchesClaimAttempt(projectDir, row.block, unit)) continue;
+    // A merge the lead's Build and Test sent back since no longer stands.
+    if (!unitTeams().unitMergesStanding(rows, unit).includes(row)) continue;
     merged.add(unit);
   }
   return merged;
@@ -30594,297 +30452,17 @@ export function effectiveUnitGateRhythm(
     readUnitGateRhythm(stateContent);
 }
 
-// Freshness window for the compose marker. The Stop hook honours the carve-out
-// only while the marker's mtime is younger than this; an older marker is an
-// orphan (a session that crashed between write and gate-resolve) and is ignored
-// plus best-effort cleaned up, so it cannot silently disable forwarding-loop
-// enforcement forever. 24h is generous enough to cover a long human pause at an
-// open gate while still catching a stranded marker.
-export const COMPOSE_MARKER_TTL_MS = 24 * 60 * 60 * 1000;
-
-// Whether an in-flight compose proposal waits on the person's approve, edit or
-// reject: its marker is on disk and fresh. A stale orphan is no open question,
-// as the Stop hook reads it. A failed read throws; each caller decides.
-export function composeGateOpen(projectDir: string): boolean {
-  const marker = composeMarkerPath(projectDir);
-  return existsSync(marker) && Date.now() - statSync(marker).mtimeMs <= COMPOSE_MARKER_TTL_MS;
-}
-
-// `<projectDir>/aidlc/.aidlc-subagent-inflight`: the workspace-level background
-// dispatch ledger. Entries are session-scoped and reference-counted so
-// overlapping workers cannot clear or authorize each other. The file remains
-// workspace-level because dispatch and completion hooks can run outside an
-// intent record, while each entry carries the session identity needed by Stop.
-export function subagentInflightMarkerPath(projectDir: string): string {
-  return join(projectDir, "aidlc", ".aidlc-subagent-inflight");
-}
-
-// Freshness window for each background-subagent entry. The Stop hook honours
-// only matching fresh entries; older entries are orphaned dispatches and are
-// pruned under the workspace lock. 2h covers long-running agents while bounding
-// how long a crashed dispatch can relax forwarding-loop enforcement.
-export const SUBAGENT_INFLIGHT_TTL_MS = 2 * 60 * 60 * 1000;
-
-interface SubagentInflightEntry {
-  sessionId: string | null;
-  startedAtMs: number;
-  /** The authority in force when this agent was dispatched, so it inherits it
-   *  instead of being judged on its own (a dispatch cannot mint a grant). */
-  authority?: AuthorityCover;
-}
-
-interface SubagentInflightLedger {
-  version: 1;
-  entries: SubagentInflightEntry[];
-}
-
-interface SubagentInflightRead {
-  exists: boolean;
-  malformed: boolean;
-  entries: SubagentInflightEntry[];
-}
-
-export interface SubagentInflightSummary {
-  exists: boolean;
-  malformed: boolean;
-  freshCount: number;
-  staleCount: number;
-  oldestAgeMs: number | null;
-}
-
-export interface SubagentInflightMatch {
-  active: boolean;
-  staleRemoved: number;
-  malformed: boolean;
-  invalidSession: boolean;
-}
-
-function subagentSessionIdentity(
-  sessionId: unknown,
-): { valid: true; sessionId: string | null } | { valid: false } {
-  if (sessionId === undefined || sessionId === "") {
-    return { valid: true, sessionId: null };
-  }
-  if (typeof sessionId !== "string") return { valid: false };
-  const valid = validSessionId(sessionId);
-  return valid ? { valid: true, sessionId: valid } : { valid: false };
-}
-
-function readSubagentInflightLedger(projectDir: string): SubagentInflightRead {
-  const path = subagentInflightMarkerPath(projectDir);
-  if (!existsSync(path)) return { exists: false, malformed: false, entries: [] };
-  try {
-    const parsed: unknown = JSON.parse(readFileSync(path, "utf-8"));
-    if (parsed === null || typeof parsed !== "object") {
-      return { exists: true, malformed: true, entries: [] };
-    }
-    const candidate = parsed as Partial<SubagentInflightLedger>;
-    if (candidate.version !== 1 || !Array.isArray(candidate.entries)) {
-      return { exists: true, malformed: true, entries: [] };
-    }
-    const entries: SubagentInflightEntry[] = [];
-    for (const value of candidate.entries) {
-      if (value === null || typeof value !== "object") {
-        return { exists: true, malformed: true, entries: [] };
-      }
-      const entry = value as Partial<SubagentInflightEntry>;
-      const validIdentity =
-        entry.sessionId === null ||
-        (typeof entry.sessionId === "string" &&
-          validSessionId(entry.sessionId) === entry.sessionId);
-      const validAuthority =
-        entry.authority === undefined ||
-        entry.authority === "grant" ||
-        entry.authority === "instruction" ||
-        entry.authority === "none";
-      if (
-        !validIdentity ||
-        !validAuthority ||
-        typeof entry.startedAtMs !== "number" ||
-        !Number.isFinite(entry.startedAtMs) ||
-        entry.startedAtMs <= 0
-      ) {
-        return { exists: true, malformed: true, entries: [] };
-      }
-      entries.push({
-        sessionId: entry.sessionId ?? null,
-        startedAtMs: entry.startedAtMs,
-        ...(entry.authority ? { authority: entry.authority } : {}),
-      });
-    }
-    return { exists: true, malformed: false, entries };
-  } catch {
-    return existsSync(path)
-      ? { exists: true, malformed: true, entries: [] }
-      : { exists: false, malformed: false, entries: [] };
-  }
-}
-
-function writeSubagentInflightLedger(
-  projectDir: string,
-  entries: SubagentInflightEntry[],
-): void {
-  const path = subagentInflightMarkerPath(projectDir);
-  if (entries.length === 0) {
-    try {
-      unlinkSync(path);
-    } catch {
-      // Already absent or unreadable: callers retain fail-closed behavior.
-    }
-    return;
-  }
-  mkdirSync(dirname(path), { recursive: true });
-  const ledger: SubagentInflightLedger = { version: 1, entries };
-  writeFileAtomic(path, `${JSON.stringify(ledger)}\n`);
-}
-
-function freshSubagentEntries(
-  entries: SubagentInflightEntry[],
-  nowMs: number,
-): SubagentInflightEntry[] {
-  return entries.filter(
-    (entry) => nowMs - entry.startedAtMs <= SUBAGENT_INFLIGHT_TTL_MS,
-  );
-}
-
-export function markSubagentInflight(
-  projectDir: string,
-  sessionId?: unknown,
-  authority?: AuthorityCover,
-): boolean {
-  const identity = subagentSessionIdentity(sessionId);
-  if (!identity.valid) return false;
-  return withAuditLock(projectDir, () => {
-    const current = readSubagentInflightLedger(projectDir);
-    if (current.malformed) {
-      throw new Error(
-        "background-subagent in-flight ledger is malformed; remove aidlc/.aidlc-subagent-inflight",
-      );
-    }
-    const nowMs = Date.now();
-    const entries = freshSubagentEntries(current.entries, nowMs);
-    // The dispatch stamp: the authority in force at dispatch travels with the
-    // agent, so its actions are judged on what the human or the engine asked
-    // for, not on the agent's own (absent) authority.
-    entries.push({
-      sessionId: identity.sessionId,
-      startedAtMs: nowMs,
-      ...(authority ? { authority } : {}),
-    });
-    writeSubagentInflightLedger(projectDir, entries);
-    return true;
-  });
-}
-
-export function completeSubagentInflight(
-  projectDir: string,
-  sessionId?: unknown,
-): boolean {
-  const identity = subagentSessionIdentity(sessionId);
-  if (!identity.valid) return false;
-  return withAuditLock(projectDir, () => {
-    const current = readSubagentInflightLedger(projectDir);
-    if (!current.exists) return false;
-    if (current.malformed) {
-      throw new Error(
-        "background-subagent in-flight ledger is malformed; remove aidlc/.aidlc-subagent-inflight",
-      );
-    }
-    const entries = freshSubagentEntries(current.entries, Date.now());
-    const index = entries.findIndex(
-      (entry) => entry.sessionId === identity.sessionId,
-    );
-    if (index >= 0) entries.splice(index, 1);
-    writeSubagentInflightLedger(projectDir, entries);
-    return index >= 0;
-  });
-}
-
-export function matchSubagentInflight(
-  projectDir: string,
-  sessionId?: unknown,
-): SubagentInflightMatch {
-  const identity = subagentSessionIdentity(sessionId);
-  if (!identity.valid) {
-    return {
-      active: false,
-      staleRemoved: 0,
-      malformed: false,
-      invalidSession: true,
-    };
-  }
-  return withAuditLock(projectDir, () => {
-    const current = readSubagentInflightLedger(projectDir);
-    if (!current.exists) {
-      return {
-        active: false,
-        staleRemoved: 0,
-        malformed: false,
-        invalidSession: false,
-      };
-    }
-    if (current.malformed) {
-      return {
-        active: false,
-        staleRemoved: 0,
-        malformed: true,
-        invalidSession: false,
-      };
-    }
-    const entries = freshSubagentEntries(current.entries, Date.now());
-    const staleRemoved = current.entries.length - entries.length;
-    if (staleRemoved > 0) writeSubagentInflightLedger(projectDir, entries);
-    return {
-      active: entries.some(
-        (entry) => entry.sessionId === identity.sessionId,
-      ),
-      staleRemoved,
-      malformed: false,
-      invalidSession: false,
-    };
-  });
-}
-
-/** Whether an agent sent in the background at or after `sinceMs` has not
- *  returned: a fresh in-flight entry started since. The completion hook that
- *  records an agent's finish removes its entry; a missing or malformed ledger
- *  shows none. */
-export function backgroundAgentOutSince(projectDir: string, sinceMs: number): boolean {
-  const current = readSubagentInflightLedger(projectDir);
-  if (!current.exists || current.malformed) return false;
-  return freshSubagentEntries(current.entries, Date.now()).some((entry) => entry.startedAtMs >= sinceMs);
-}
-
-export function inspectSubagentInflight(
-  projectDir: string,
-): SubagentInflightSummary {
-  const current = readSubagentInflightLedger(projectDir);
-  if (!current.exists || current.malformed) {
-    return {
-      exists: current.exists,
-      malformed: current.malformed,
-      freshCount: 0,
-      staleCount: 0,
-      oldestAgeMs: null,
-    };
-  }
-  const nowMs = Date.now();
-  let freshCount = 0;
-  let staleCount = 0;
-  let oldestAgeMs: number | null = null;
-  for (const entry of current.entries) {
-    const ageMs = Math.max(0, nowMs - entry.startedAtMs);
-    oldestAgeMs = Math.max(oldestAgeMs ?? 0, ageMs);
-    if (ageMs <= SUBAGENT_INFLIGHT_TTL_MS) freshCount++;
-    else staleCount++;
-  }
-  return {
-    exists: true,
-    malformed: false,
-    freshCount,
-    staleCount,
-    oldestAgeMs,
-  };
+// Whether the in-flight compose question waits on the person's approve, edit
+// or reject: it is the step on record for the selected work (or the work
+// named), on the state it was asked on. A `next` that names another step, or
+// the plan change their approval runs, closes it; a setting written meanwhile
+// keeps it, as it keeps every step. A failed state read throws (each caller
+// decides); a step that cannot be read is no open question.
+export function composeGateOpen(projectDir: string, intent?: string, space?: string): boolean {
+  const statePath = stateFilePath(projectDir, intent, space);
+  if (!existsSync(statePath)) return false;
+  const marker = readActiveDirectiveMarker(projectDir, readFileSync(statePath, "utf-8"), intent, space);
+  return marker?.kind === "ask" && marker.ask_type === COMPOSE_ASK_TYPE;
 }
 
 // `<baseDir>/.aidlc-engine/sensors` - the sensor detail-output / tsbuildinfo directory.
@@ -31354,7 +30932,15 @@ export function isAutonomousMode(stateContent: string | null): boolean {
 }
 
 export function readUnitGateRhythm(stateContent: string | null): UnitGateRhythm {
-  if (!isTeamUnitOwnership(stateContent)) return "per-stage";
+  if (stateContent === null) return "per-stage";
+  // Solo work built one Unit at a time with verified checkpoints approves each
+  // Unit once, at its checkpoint: that rhythm is kept when teams join it.
+  if (!isTeamUnitOwnership(stateContent)) {
+    return getField(stateContent, "Construction Iteration")?.trim() === "unit-major" &&
+        getField(stateContent, "Construction Checkpoints")?.trim() === "enabled"
+      ? "unit-end"
+      : "per-stage";
+  }
   return getField(stateContent!, UNIT_GATE_RHYTHM_FIELD)?.trim() === "unit-end"
     ? "unit-end"
     : "per-stage";
@@ -31428,17 +31014,10 @@ export function humanPresenceGuardDisabled(projectDir?: string): boolean {
   return resolveProjectFlag("AIDLC_SKIP_HUMAN_PRESENCE_GUARD", process.env, projectDir) === "1";
 }
 
-// An unattended driver is the only component that knows its prompt-submit
-// event did not originate from a person. Withhold the authority-bearing ledger
-// mint while retaining non-authority turn markers used by forwarding hooks.
-export function humanTurnMintAllowed(): boolean {
-  return process.env.AIDLC_UNATTENDED !== "1";
-}
-
 // The same hard signal `next`'s stop reads, for the current workflow: a stage
 // or gate event and no heartbeat at all, with no link on the way to the
 // status files. Anything unreadable proves nothing.
-function hooksNeverRanHere(projectDir?: string): boolean {
+export function hooksNeverRanHere(projectDir?: string): boolean {
   try {
     const project = resolveProjectDir(projectDir);
     return hookLiveness(project).neverFired && !hookStatusPathLinked(project);
@@ -31527,18 +31106,21 @@ export function unattendedHumanPresenceHint(projectDir?: string, options: { miss
       "mode, then submit a new human response.";
   }
   if (personAtOwnTerminal(projectDir)) return ` ${OWN_TERMINAL_PRESENCE_STEP}`;
-  // Kiro's Agent Hooks panel can switch the reply hook off (#2203): a reply not
-  // recorded is then that switch, not a folder Kiro has yet to trust and not a
-  // record whose hooks never ran (the other hooks still beat), so this comes
-  // before the hooks-off step and the person is sent to the panel, never to the
-  // trust step. A caller refusing for a reply not given yet (the summary choice
-  // the person has not made) is not a lost reply: it hears nothing here either.
-  if (options.missedReply !== false && kiroReplyHookSwitchedOff(resolveProjectDir(projectDir), harnessDir())) {
+  // The reply hook's file can be switched off (#2203), by Kiro IDE's Agent Hooks
+  // panel or a committed file: a reply not recorded is then that switch, not a
+  // folder Kiro has yet to trust and not a record whose hooks never ran (the
+  // other hooks still beat), so this comes before the hooks-off step and the
+  // person is sent to the panel or, on Kiro CLI (no panel; hook files register
+  // when a session starts), the file and a new session, never to the trust
+  // step. A caller refusing for a reply not given yet (the summary choice the
+  // person has not made) is not a lost reply: it hears nothing here either.
+  if (options.missedReply !== false && !harnessIsAGuess() && kiroReplyHookSwitchedOff(resolveProjectDir(projectDir), harnessDir())) {
     return " If the person already replied, that reply was not recorded because AI-DLC's hook that records your " +
-      "replies is switched off in Kiro's Agent Hooks. Do not ask them to answer again. Tell them exactly this, with " +
+      "replies is switched off. Do not ask them to answer again. Tell them exactly this, with " +
       "nothing about why: \"Your answer was not recorded: AI-DLC's hook that records your replies " +
-      "(aidlc-record-human-turn) is switched off under Agent Hooks in Kiro. Turn it back on, then give your answer " +
-      `once more." ${NO_CHECK_OFF_OFFER}`;
+      `(${KIRO_REPLY_HOOK}) is switched off. In Kiro CLI, change \`"enabled": false\` to \`true\` in ` +
+      `\`${harnessDir()}/hooks/${KIRO_REPLY_HOOK}.json\`, then quit Kiro and start \`kiro-cli --v3\` again in this ` +
+      `folder; in Kiro IDE, turn it back on under Agent Hooks. Then give your answer once more." ${NO_CHECK_OFF_OFFER}`;
   }
   // Nothing on record tells a reply not sent yet from one the prompt hook
   // failed to record, so every such refusal also says what happened to a reply
@@ -31563,7 +31145,7 @@ export function unattendedHumanPresenceHint(projectDir?: string, options: { miss
   // could have missed (no heartbeat, or one the workflow left far behind) gets
   // the missed-reply line.
   if (promptHookRanRecently(projectDir)) return ` ${NOT_ANSWERED_YET_STEP}`;
-  const activation = hookActivation();
+  const activation = harnessIsAGuess() ? null : hookActivation();
   const host = activation?.missedReplyInHost;
   const missedReply = (inHostShell(host?.env) ? host?.text : activation?.missedReply) ??
     "If the person already replied, that reply was not recorded for this question. Tell them exactly this, " +
@@ -31944,9 +31526,10 @@ export function memoryStrictHoldsGuardPolicy(
 /**
  * Whether the person's own approval may go over a review that did not finish
  * (asked for, with no verdict yet), at a stage gate and at a Unit checkpoint
- * alike. Off, relaxed and a strict set for this piece of work let it; only a
- * strict the team locks in memory keeps the review required. The one place
- * that says which setting counts.
+ * alike, and over a Unit's check that did not pass. Off, relaxed and a strict
+ * set for this piece of work let it; only a strict the team locks in memory
+ * keeps the review, or the check, required. The one place that says which
+ * setting counts.
  */
 export function personMayApproveOverUnfinishedReview(
   projectDir: string,
@@ -32100,14 +31683,14 @@ function redoUnitStepRemedy(stage: string, unit: string): GuardRemedy {
   };
 }
 
-function reopenUnitStepRemedy(stage: string, unit: string): GuardRemedy {
+function reopenUnitStepRemedy(stage: string, unit: string, via?: "redo"): GuardRemedy {
   return {
     op: "reopen-unit-step",
     action:
       `Start "${stage}" again for unit "${unit}" only, then re-run next. Unit "${unit}" does that ` +
       "step again; the other units keep their finished work, reviews, Plan Approvals and " +
       "checkpoint approvals.",
-    ...guardOperation({ kind: "reopen-unit", stage, unit }),
+    ...guardOperation({ kind: "reopen-unit", stage, unit, ...(via ? { via } : {}) }),
     requiresHuman: true,
     executableNow: true,
   };
@@ -32321,22 +31904,21 @@ function lifecycleResetRemedies(
   const cost = (reset: "jump" | "reject"): string =>
     walk ? unitMajorResetCost(reset, input.stage) : "";
   if (state === "pending" || state === "skipped") {
-    if (!walk) return [restartStageRemedy(input.stage)];
-    if (walk.unit !== null && walk.live && unitStepRedoClears(input.code, input.attempt)) {
+    if (walk !== null && walk.unit !== null && walk.live && unitStepRedoClears(input.code, input.attempt)) {
       return [redoUnitStepRemedy(input.stage, walk.unit)];
     }
-    // Restarting the first block stage is not a forward jump, so it is still
-    // offered with its cost. A later block stage's restart either lands back on
-    // the same step (when the walk is on it), which cannot clear the refusal, or
-    // jumps and starts every Unit's finished work over. So the Unit on this
-    // step starts it again on its own: a new attempt, which clears every
-    // refusal about the old one unless this work allows no review at all. With
-    // no such Unit nothing is offered and a repeated refusal reaches the
-    // terminal ask, where the person decides.
-    if (!walk.firstStage) {
-      return walk.unit !== null && walk.live && input.attempt.reviewBudget?.limit !== 0
-        ? [reopenUnitStepRemedy(input.stage, walk.unit)]
-        : [];
+    // Solo work gets no restart that jumps forward, skipping the stages between for
+    // every Unit: the Unit the refusal names starts its step again instead, unless no
+    // review is allowed; with no such Unit, or a skipped stage, nothing is offered.
+    let graph: StageEntry[] = [];
+    try { graph = loadStageGraph(); } catch { /* unreadable: restart */ }
+    if (walk ? !walk.firstStage : input.teamGate === undefined && !isTeamUnitOwnership(input.stateContent) &&
+      jumpDirection(graph, getField(input.stateContent, "Current Stage"), input.stage) === "forward") {
+      const stage = graph.find((entry) => entry.slug === input.stage);
+      const unit = walk ? (walk.live ? walk.unit : null)
+        : state === "pending" && stage && isPerUnitStage(stage) ? input.unit ?? null : null;
+      return unit !== null && input.attempt.reviewBudget?.limit !== 0
+        ? [reopenUnitStepRemedy(input.stage, unit, !walk && input.code === "SUMMARY_QUESTIONS_MISSING" ? "redo" : undefined)] : [];
     }
     const restart = restartStageRemedy(input.stage);
     return [{ ...restart, action: restart.action + cost("jump") }];
@@ -32491,7 +32073,7 @@ const GUARD_REMEDY_WORDING_BY_OP: Record<GuardRemedyOp, GuardRemedyWording> = GU
 // reviewer's name. The words match the review request's own step.
 export function reviewRequestAction(lead: string, request: string | undefined): string {
   if (request === undefined) return `${lead}.`;
-  return `${lead}: run \`${request}\`, then dispatch the reviewer named in it as a subagent and have it write ` +
+  return `${lead}: run \`${request}\`, then dispatch the reviewer named in it as a new subagent and have it write ` +
     "the `reviewFile` that command returns: that file is the reviewer's, so never write it yourself and never " +
     `stand in for it (\`${harnessDir()}/aidlc-common/protocols/stage-protocol-reviewer.md\` step 1 says what to ` +
     "pass it). When its verdict is back, record it with the `recordVerdict` command the request returns.";
@@ -32533,12 +32115,49 @@ export function evaluateGuardRefusal(
   // A revision is open for its own review: reviewing the change is the
   // conductor's step before it reports the revision done.
   const openForReview = openForWork || state === "revising";
+  // A review still waiting for its verdict: recording it, or retrying a request
+  // whose answer never came back, is the conductor's own step wherever the
+  // Unit is built, so a side-by-side Unit is offered them before a restart.
+  const pendingReviewRemedies = (): void => {
+    if (!input.attempt.pendingReview) return;
+    if (
+      input.attempt.pendingReview.verdictRecordable !== false &&
+      input.attempt.summaryCoverage === "current"
+    ) {
+      remedies.push({
+        op: "record-verdict",
+        // Spell the closing call out. Requesting a review and recording its
+        // verdict are the same command with --verdict added, which is not
+        // guessable from the request's own output, so "record the verdict"
+        // alone left operators looking for a command that does not exist.
+        action:
+          `Record the verdict for pending review iteration ` +
+          `${input.attempt.pendingReview.iteration} if the reviewer returned` +
+          (input.attempt.pendingReview.recordVerdict
+            ? `: \`${input.attempt.pendingReview.recordVerdict}\`.`
+            : " using the recordVerdict command returned by the review request."),
+        requiresHuman: false,
+        executableNow: true,
+      });
+    }
+    if (input.attempt.pendingReview.retryable) {
+      remedies.push({
+        op: "retry-pending",
+        action:
+          `Retry pending review iteration ${input.attempt.pendingReview.iteration} ` +
+          "with --retry-pending.",
+        requiresHuman: false,
+        executableNow: input.attempt.summaryCoverage === "current",
+      });
+    }
+  };
 
   if (input.autonomousBolt) {
     const slug = input.autonomousBolt.slug ?? input.autonomousBolt.unit;
     const batch = input.autonomousBolt.batch
       ? ` batch ${input.autonomousBolt.batch}`
       : " the current batch";
+    pendingReviewRemedies();
     remedies.push({
       op: "abort-bolt",
       action:
@@ -32575,7 +32194,7 @@ export function evaluateGuardRefusal(
     // receipt is missing: its artifacts are already on disk (the gate checks them
     // first). Recording it is the way forward; restarting the stage or asking for
     // changes cannot produce it (#1289).
-    if (input.code === "UNIT_COMPLETION_MISSING" && input.unit && openForWork) {
+    if (input.code === "UNIT_COMPLETION_MISSING" && input.unit && openForReview) {
       const operation = guardOperation({
         kind: "record-unit-completion",
         stage: input.stage,
@@ -32585,7 +32204,8 @@ export function evaluateGuardRefusal(
         op: "record-unit-completion",
         action:
           `Record Unit "${input.unit}"'s completion for "${input.stage}" from the artifacts ` +
-          `already on disk by running \`${operation.command}\`, then present its gate again.`,
+          `already on disk by running \`${operation.command}\`, then ` +
+          (state === "revising" ? "finish the revision." : "present its gate again."),
         ...operation,
         // `unit complete` records it only once the person picked it.
         requiresHuman: true,
@@ -32640,38 +32260,7 @@ export function evaluateGuardRefusal(
         executableNow: openForWork || state === "revising",
       });
     }
-    if (input.attempt.pendingReview) {
-      if (
-        input.attempt.pendingReview.verdictRecordable !== false &&
-        input.attempt.summaryCoverage === "current"
-      ) {
-        remedies.push({
-          op: "record-verdict",
-          // Spell the closing call out. Requesting a review and recording its
-          // verdict are the same command with --verdict added, which is not
-          // guessable from the request's own output, so "record the verdict"
-          // alone left operators looking for a command that does not exist.
-          action:
-            `Record the verdict for pending review iteration ` +
-            `${input.attempt.pendingReview.iteration} if the reviewer returned` +
-            (input.attempt.pendingReview.recordVerdict
-              ? `: \`${input.attempt.pendingReview.recordVerdict}\`.`
-              : " using the recordVerdict command returned by the review request."),
-          requiresHuman: false,
-          executableNow: true,
-        });
-      }
-      if (input.attempt.pendingReview.retryable) {
-        remedies.push({
-          op: "retry-pending",
-          action:
-            `Retry pending review iteration ${input.attempt.pendingReview.iteration} ` +
-            "with --retry-pending.",
-          requiresHuman: false,
-          executableNow: input.attempt.summaryCoverage === "current",
-        });
-      }
-    }
+    pendingReviewRemedies();
     if (input.attempt.repairReview) {
       remedies.push({
         op: "apply-repairs-then-request",
@@ -33085,8 +32674,8 @@ export function guardAttemptState(
     iteration,
   });
   const nextReviewAt = (iteration: number) => ({ nextReview: { iteration, request: requestAt(iteration) } });
-  // A pending request that can never finish (its outputs or source changed
-  // before a verdict) is requested again at the same pass, once per attempt.
+  // A pending request whose outputs or source changed before a verdict is
+  // requested again at the same pass, once per attempt.
   const pendingReviewFor = (iteration: number) =>
     pendingStatus?.iteration === iteration && pendingStatus.replaceable
       ? nextReviewAt(iteration)
@@ -33401,7 +32990,7 @@ export interface GuardRecoveryAskData {
   detail?: string;
 }
 
-function guardRefusalPath(
+export function guardRefusalPath(
   projectDir: string,
   stage: string,
   unit?: string,
@@ -33415,7 +33004,7 @@ function guardRefusalPath(
 // The latest boundary after which a repetition is a new situation: a session
 // start or resume, a workflow start, a jump, this stage's gate rejection, or a
 // fresh Bolt attempt for this Unit.
-function guardRefusalResetToken(
+export function guardRefusalResetToken(
   projectDir: string,
   stage: string,
   unit?: string,
@@ -33463,7 +33052,7 @@ function gateEventCovers(event: AuditShardEvent, stage: string, unit?: string): 
 
 // The latest approval of this stage (or this Unit's step), so a question left
 // before it can tell that the step it was about was approved since.
-function guardRefusalApprovalToken(
+export function guardRefusalApprovalToken(
   events: AuditShardEvent[],
   stage: string,
   unit?: string,
@@ -33474,7 +33063,7 @@ function guardRefusalApprovalToken(
   return latest === undefined ? "" : `${latest.timestamp}\0${latest.shard}\0${latest.pos}`;
 }
 
-function readGuardRefusalRecord(path: string): GuardRefusalRecord | null {
+export function readGuardRefusalRecord(path: string): GuardRefusalRecord | null {
   try {
     const value: unknown = JSON.parse(readFileSync(path, "utf-8"));
     if (!isPlainObject(value) || value.version !== 1) return null;
@@ -34931,18 +34520,6 @@ export type UnitGateStatus =
   | "revising"
   | "approved";
 
-export function gateStagesFromBlock(block: string): string[] {
-  const explicit = auditBlockField(block, "Gate Stages");
-  if (explicit) {
-    return explicit
-      .split(",")
-      .map((value) => value.trim())
-      .filter((value) => value.length > 0);
-  }
-  const stage = auditBlockField(block, "Stage");
-  return stage ? [stage] : [];
-}
-
 export function gateEventMatchesUnit(
   block: string,
   slug: string,
@@ -34958,7 +34535,7 @@ function gateRejectionMatchesAttempt(
   slug: string,
   unit: string | undefined,
 ): boolean {
-  if (!gateStagesFromBlock(block).includes(slug)) return false;
+  if (!gateStagesReopened(block).includes(slug)) return false;
   const eventUnit = auditBlockField(block, "Unit");
   if (eventUnit === null) return true;
   return unit !== undefined && eventUnit === unit;
@@ -35214,7 +34791,7 @@ export function unitLifecycleRunFloorForProject(
     rows.some((row) =>
       row.event === "GATE_REJECTED" &&
       auditBlockField(row.block, "Unit") === name &&
-      gateStagesFromBlock(row.block).includes(slug));
+      gateStagesReopened(row.block).includes(slug));
   const floored = unit !== undefined && (unitScoped || ownReopen(unit)) ? unit : undefined;
   return latestMainWorkflowStageRunFloorFromRows(rows, slug, unitMajor, floored, true);
 }
@@ -35224,13 +34801,18 @@ export function unitLifecycleRunFloorForProject(
 // a stage before the Target keeps its attempt: a jump back to Code Generation
 // leaves each Unit's Functional Design as it was. A row whose Target, or a
 // stage, the graph does not know, or a graph that cannot be read, reaches
-// every stage.
+// every stage. A team-owned jump back before the per-Unit block, or a redo of
+// a stage there, records `Unit Work: kept` (aidlc-jump.ts): it reaches no
+// per-Unit stage, whose work is each Unit's claim's.
 export function stageJumpReaches(block: string, slug: string): boolean {
   const name = auditBlockField(block, "Target");
   if (!name || name === slug) return true;
   try {
     const target = stageIndex(name);
     const at = stageIndex(slug);
+    if (auditBlockField(block, "Unit Work") === "kept" && at !== -1 && isPerUnitStage(loadStageGraph()[at])) {
+      return false;
+    }
     return target === -1 || at === -1 || at >= target;
   } catch {
     return true;
@@ -35276,6 +34858,15 @@ function latestMainWorkflowStageRunFloorFromRows(
   const jumpOrdinals = new Map(
     rowsInput.filter((row) => row.event === "STAGE_JUMPED").sort(byTime).map((row, index) => [row, index + 1]),
   );
+  // Main entering this stage after a jump that kept the Units' work
+  // (stageJumpReaches) starts no new attempt for a Unit: its receipts keep
+  // their floor. Main's own floor for the stage still moves.
+  const forUnits = unit !== undefined || unitReceipts;
+  const keptAt = forUnits
+    ? rowsInput.filter((row) => row.event === "STAGE_JUMPED" && auditBlockField(row.block, "Unit Work") === "kept" &&
+      !stageJumpReaches(row.block, slug)).map((row) => row.timestamp)
+    : [];
+  const reentry = (row: AuditShardEvent): boolean => keptAt.some((at) => at <= row.timestamp);
   const rows = rowsInput
     .filter((row) => {
       if (!relevant.has(row.event)) return false;
@@ -35284,7 +34875,7 @@ function latestMainWorkflowStageRunFloorFromRows(
       if (row.event === "GATE_REJECTED") {
         return gateRejectionMatchesAttempt(row.block, slug, unit);
       }
-      return stageStart(row) &&
+      return stageStart(row) && !reentry(row) &&
         (stageFloored === null || stageFloored.has(row)) &&
         (unitFloored === null || !unitFloored.has(row));
     });
@@ -35664,16 +35255,21 @@ export type SwarmSourceMergeChain =
       // The listing that landing kept (`Source Listing`), absent on rows an
       // earlier release wrote.
       listing?: string;
+      // The landing that kept it.
+      row: AuditShardEvent;
       units: Set<string>;
     };
 
 export type SwarmSourceOpeningFingerprint =
-  | { state: "invalid"; reason: string }
+  // `baseline`: the stage-start record's state, when that is what cannot be read.
+  | { state: "invalid"; reason: string; baseline?: Exclude<SourceBaselineResult["state"], "ready"> }
   | {
       state: "ready";
       fingerprint: string;
       source: "stage-baseline" | "prior-accepted";
       listing?: WorkspaceSourceListing;
+      // The `Prior Accepted Source Listing` the rejection names, read back or not.
+      keptListing?: string;
     };
 
 /** Only an exact, current Unit checkpoint rejection opens another source merge.
@@ -35734,8 +35330,9 @@ export function currentSwarmSourceOpeningFingerprint(
   }
   const rejected = /^GATE_REJECTED:(.+)#([1-9][0-9]*)$/.exec(floor);
   if (rejected !== null) {
+    const rows = auditRows ?? readAuditShardEvents(projectDir, intent, space);
     const row = rejectionAtRunFloor(
-      auditRows ?? readAuditShardEvents(projectDir, intent, space),
+      rows,
       slug,
       undefined,
       floor,
@@ -35758,16 +35355,25 @@ export function currentSwarmSourceOpeningFingerprint(
         };
       }
       // The listing that landing kept, when it reads back exactly; rows an
-      // earlier release wrote have none and are compared by fingerprint.
+      // earlier release wrote have none and are compared by fingerprint. A
+      // repo that joined the work since that landing counts from the add.
       const recorded = auditBlockField(row.block, "Prior Accepted Source Listing");
-      const listing = recorded === null
+      const kept = recorded === null
         ? null
         : readBaselineSourceSnapshot(projectDir, slug, recorded, intent, space);
+      const landing = sortAttemptEvents(rows.filter((merge) =>
+        merge.event === "SWARM_SOURCE_MERGED" && auditBlockField(merge.block, "Stage") === slug &&
+        auditBlockField(merge.block, "Source Listing") === recorded && attemptEventDefinitelyBefore(merge, row))).at(-1);
+      const joined = kept === null
+        ? null
+        : withRepoBaselineAdditions(projectDir, slug, { state: "ready", listing: kept }, rows, landing ?? null, intent, space);
+      const listing = joined?.state === "ready" ? joined.listing : kept;
       return {
         state: "ready",
         fingerprint: prior,
         source: "prior-accepted",
         ...(listing === null ? {} : { listing }),
+        ...(recorded === null ? {} : { keptListing: recorded }),
       };
     }
   }
@@ -35794,6 +35400,7 @@ export function currentSwarmSourceOpeningFingerprint(
     return {
       state: "invalid",
       reason: "current source baseline is unavailable for the opening aggregate link",
+      baseline: baseline.state,
     };
   }
   return {
@@ -35849,10 +35456,13 @@ export function currentSwarmSourceMergeChain(
   const lastMerge = new Map<string, AuditShardEvent>();
   let priorFingerprint: string | null = null;
   let priorListing: string | undefined;
+  let priorRow: AuditShardEvent | null = null;
   let openingPrevious: string | null = null;
   let openingRow: AuditShardEvent | null = null;
   // A link may start from a main checkout the person changed during the build
-  // when that change was kept and recorded first (relaxed or off).
+  // when that change was kept and recorded first (relaxed or off, or a change
+  // they asked for), or from one this machine could not compare with the last
+  // landing's list (landingListUncheckedLine in aidlc-swarm-source.ts).
   const keptChange = (recorded: string, current: string, merge: AuditShardEvent): boolean =>
     allRows.some((row) =>
       row.event === "CHANGE_ACCEPTED" &&
@@ -35985,20 +35595,34 @@ export function currentSwarmSourceMergeChain(
       else units.add(unit);
       priorFingerprint = fingerprint;
       priorListing = auditBlockField(row.block, "Source Listing") ?? undefined;
+      priorRow = row;
     }
     start = end;
   }
-  const opening = currentSwarmSourceOpeningFingerprint(
+  // A first link that opened from the main checkout as it was, because the
+  // record of what the stage started from could not be read there (the
+  // CHANGE_ACCEPTED row STAGE_START_UNAVAILABLE in aidlc-swarm-source.ts names),
+  // stands whatever that record reads as now.
+  const unchecked = openingPrevious !== null && openingRow !== null &&
+    keptChange("(stage start unavailable)", openingPrevious, openingRow);
+  // The opening link was checked against the stage baseline as it stood then:
+  // a repo that joined the work after that landing (withRepoBaselineAdditions
+  // reads its INTENT_REPOS_CHANGED row) does not move it.
+  const opening = unchecked ? null : currentSwarmSourceOpeningFingerprint(
     projectDir,
     slug,
     intent,
     space,
-    allRows,
+    allRows.filter((row) =>
+      row.event !== "INTENT_REPOS_CHANGED" || openingRow === null || !attemptEventDefinitelyBefore(openingRow, row)),
   );
-  if (opening.state === "invalid") {
+  // Lost on this machine (a fresh clone, a teammate's), the record proves
+  // nothing against a first link that was checked where it was made.
+  if (opening?.state === "invalid" && opening.baseline !== "missing") {
     return opening;
   }
   if (
+    opening?.state === "ready" &&
     openingPrevious !== opening.fingerprint &&
     !(openingPrevious !== null && openingRow !== null && keptChange(opening.fingerprint, openingPrevious, openingRow))
   ) {
@@ -36007,9 +35631,9 @@ export function currentSwarmSourceMergeChain(
       reason: `opening SWARM_SOURCE_MERGED link does not match the current ${opening.source === "prior-accepted" ? "prior accepted aggregate" : "stage baseline"}`,
     };
   }
-  return priorFingerprint === null
+  return priorFingerprint === null || priorRow === null
     ? { state: "none" }
-    : { state: "ready", fingerprint: priorFingerprint, listing: priorListing, units };
+    : { state: "ready", fingerprint: priorFingerprint, listing: priorListing, row: priorRow, units };
 }
 
 // --- A change the person asked for in the main checkout ----------------------
@@ -36205,7 +35829,7 @@ const UNIT_TERMINAL_EVENTS: ReadonlySet<string> = new Set([
   "UNIT_SKIPPED",
 ]);
 
-function currentUnitLifecycleRows(
+export function currentUnitLifecycleRows(
   projectDir: string,
   audit: string,
   slug: string,
@@ -36350,7 +35974,7 @@ export function unitScopedLifecycleFloors(stateContent: string): boolean {
     getField(stateContent, "Construction Iteration")?.trim() === "unit-major";
 }
 
-function unitMajorLifecycleMode(projectDir: string): boolean {
+export function unitMajorLifecycleMode(projectDir: string): boolean {
   try {
     const state = readStateFile(projectDir);
     return (
@@ -36374,12 +35998,15 @@ export interface UnitCheckpoint {
 }
 
 // Every Unit whose latest current-attempt row for the stage is open (started,
-// resumed, or paused), most recently touched first.
-function openUnitCheckpoints(rows: readonly UnitLifecycleRow[]): UnitCheckpoint[] {
+// resumed, or paused), most recently touched first. Only the Units this checkout
+// holds (unitsHeldHere; null is every Unit): another checkout's open Unit,
+// pushed with main, is that checkout's, and never stops one held here (#3610).
+function openUnitCheckpoints(rows: readonly UnitLifecycleRow[], held: ReadonlySet<string> | null): UnitCheckpoint[] {
   const open: UnitCheckpoint[] = [];
   const seen = new Set<string>();
   for (let i = rows.length - 1; i >= 0; i--) {
     const { unit, event, block } = rows[i];
+    if (held !== null && !held.has(unit)) continue;
     if (seen.has(unit)) continue;
     seen.add(unit);
     if (UNIT_TERMINAL_EVENTS.has(event)) continue;
@@ -36478,7 +36105,7 @@ export function unitLifecycleSnapshot(
       receipts.delete(row.unit);
     }
   }
-  const open = openUnitCheckpoints(rows);
+  const open = openUnitCheckpoints(rows, unitsHeldHere(projectDir));
   const checkpoint = open[0] ?? null;
   const unitEvents = new Set([
     "UNIT_STARTED",
@@ -36627,10 +36254,11 @@ export function unitLifecycleReceiptsInUse(
 // with its recorded
 // Reason / Next Action (for the resume path and the paused-first routing), or
 // the in-flight unit (started/resumed, not yet completed), or null when no
-// unit is mid-lifecycle. At most one unit can be non-terminal on the inline
-// path (the engine emits one unit at a time); if a corrupted ledger carries
-// several, the LATEST row wins — deterministic, and `unit start` refuses to
-// open a second active unit anyway.
+// unit is mid-lifecycle. Only a Unit this checkout holds counts (unitsHeldHere).
+// At most one of those can be non-terminal on the inline path (the engine emits
+// one unit at a time); if a corrupted ledger carries several, the LATEST row
+// wins (deterministic), and `unit start` refuses to open a second active unit
+// anyway.
 export function activeUnitCheckpoint(
   projectDir: string,
   slug: string,
@@ -36649,7 +36277,7 @@ export function unitOpenCheckpoints(
   const audit = readAllAuditShards(projectDir);
   if (!audit) return [];
   const unitMajor = unitMajorLifecycleMode(projectDir);
-  return openUnitCheckpoints(currentUnitLifecycleRows(projectDir, audit, slug, unitMajor));
+  return openUnitCheckpoints(currentUnitLifecycleRows(projectDir, audit, slug, unitMajor), unitsHeldHere(projectDir));
 }
 
 // Latest STAGE_STARTED slug in an audit buffer, or null if none. findAllEvents
@@ -38346,10 +37974,13 @@ export function plannedStages(
     goesBackTo ??= new Set(work ? stagesOwedBehindCursor(stateContent, work.projectDir, work.intent, work.space) : []);
     return goesBackTo.has(slug);
   };
-  const passedOver = (slug: string) =>
-    (stateOf(slug) ?? "pending") === "pending" && cursorPastStage(stateContent, slug) && !owed(slug);
+  // Under team ownership the Unit stages behind the cursor stay open for the
+  // Units still to land in them (a move past them keeps them, handleExecute).
+  const passedOver = (stage: StageEntry) =>
+    (stateOf(stage.slug) ?? "pending") === "pending" && cursorPastStage(stateContent, stage.slug) &&
+    !owed(stage.slug) && !(isPerUnitStage(stage) && isTeamUnitOwnership(stateContent));
   return loadStageGraph().filter((stage) =>
-    stage.phase !== "initialization" && runs(stage.slug) && !passedOver(stage.slug));
+    stage.phase !== "initialization" && runs(stage.slug) && !passedOver(stage));
 }
 
 // --- Plans composed for one piece of work ---
@@ -38584,10 +38215,11 @@ export function addReachesPassedOver(
   return stagesPassedOverJustNow(added, workRecordDir).includes(slug);
 }
 
-// The stages the person put back on the plan after the work had just passed
-// over them: the ones stagesPassedOverJustNow names whose add the record holds
-// since the current stage started (a RECOMPOSED row naming it, as recompose
-// writes for an add addReachesPassedOver lets through). `next` goes back to
+// The stages put back on the plan after the work had just passed over them:
+// the ones stagesPassedOverJustNow names whose add the record holds since the
+// current stage started (a RECOMPOSED row naming it, as recompose writes for an
+// add addReachesPassedOver lets through, or the STATE_UPGRADED row of an older
+// record brought up, naming a stage the newer graph added). `next` goes back to
 // the first, as the work would have gone on to it had the add come before the
 // approval, and the jump it names is the engine's own move. A stage on the plan
 // behind the cursor with no such add (a plan whose rows say so from the start,
@@ -38603,7 +38235,7 @@ export function addedStagesPassedOver(content: string, projectDir: string, inten
     .sort()
     .at(-1) ?? "";
   const addedSince = new Set(rows
-    .filter((row) => row.event === "RECOMPOSED" && row.timestamp >= entered)
+    .filter((row) => (row.event === "RECOMPOSED" || row.event === "STATE_UPGRADED") && row.timestamp >= entered)
     .flatMap((row) => (auditBlockField(row.block, "Stages added") ?? "").split(",").map((slug) => slug.trim())));
   return passed.filter((slug) => addedSince.has(slug));
 }
@@ -38748,11 +38380,16 @@ const APPROVED_TOGETHER_ENDS = new Set([
 
 // A later listed stage's approval stands on the person's one reply while the
 // approval that listed it still covers it: no question, rejection or decision
-// since, and no gate for a stage outside the list. Ledger order only. The row
-// is that approval's own, so what it recorded travels with it.
+// since, no gate for a stage outside the list, and the latest review of this stage
+// since, if any, brings no finding the reply never saw (`reviewBringsFinding`, given
+// the review and the row that opened the gate the reply came at; the caller owns
+// the test, and this file must not import its owner, which imports this one).
+// Ledger order only. The row is that approval's own, so what it recorded travels
+// with it.
 export function approvedTogetherCover(
   projectDir: string,
   slug: string,
+  reviewBringsFinding: (review: AuditShardEvent, opened: AuditShardEvent) => boolean,
 ): { first: string; row: AuditShardEvent } | null {
   let rows: AuditShardEvent[];
   try {
@@ -38766,7 +38403,15 @@ export function approvedTogetherCover(
     const listed = approvesTogetherField(row.block);
     const first = auditBlockField(row.block, "Stage");
     if (!first || first === slug || !listed.includes(slug)) continue;
-    for (const later of rows.slice(i + 1)) {
+    const since = rows.slice(i + 1);
+    const review = since.findLast((later) => later.event === "REVIEW_COMPLETED" && auditBlockField(later.block, "Stage") === slug);
+    if (review !== undefined) {
+      const opened = rows.slice(0, i).findLast((earlier) =>
+        earlier.event === "STAGE_AWAITING_APPROVAL" && auditBlockField(earlier.block, "Stage") === first
+      ) ?? row;
+      if (reviewBringsFinding(review, opened)) return null;
+    }
+    for (const later of since) {
       if (APPROVED_TOGETHER_ENDS.has(later.event)) return null;
       if (later.event !== "GATE_APPROVED" && later.event !== "STAGE_AWAITING_APPROVAL") continue;
       const stage = auditBlockField(later.block, "Stage") ?? "";
@@ -39362,12 +39007,13 @@ export function printUsageAndExit(usage: string): never {
 // Refusals may need to name something outside the current project dir, such as
 // another checkout's path, on stderr while keeping the committed audit portable.
 // `agentGuidance`: the message is the agent's next step, so callers hand it to
-// the agent instead of the person: the person's question is still open, or the
-// person already decided and the agent records what they chose.
+// the agent instead of the person: the person's question is still open, the
+// person already decided and the agent records what they chose, or a team's
+// blocking check stopped the gate and the agent asks them Fix or Override.
 export type EmitErrorMessage = string | {
   message: string;
   auditMessage: string;
-  agentGuidance?: "question-open" | "person-decided";
+  agentGuidance?: "question-open" | "person-decided" | "blocking-check";
 };
 
 export function emitError(
@@ -39776,6 +39422,8 @@ export const NEXT_FLAGS: ReadonlyMap<string, NextFlagShape> = new Map<string, Ne
   ["--unit", { value: "free" }],
   ["--plan-name", { value: "free" }],
   ["--save-as", { value: "free" }],
+  // The address of the code repository the lead's plan is shared in, as the agent read it from the person's words.
+  ["--lead-address", { value: "free" }],
   ["--skip", { value: "free" }],
   ["--add", { value: "free" }],
   ["--claim", { value: "free", valueMayLookLikeFlag: true }],
@@ -39868,12 +39516,15 @@ export function nextTokenKind(token: string, following: string | undefined): "fl
  */
 export type NextLineReading =
   // `unit`: the Unit tool's argv, when the line is the person's Unit command (unitCommandArgv).
-  | { kind: "exact"; unit?: string[] }
+  // `command`: a plugin command leading the line, with its own arguments.
+  | { kind: "exact"; unit?: string[]; command?: { name: string; args: string[] } }
   | { kind: "words" }
   | { kind: "untaken-flag"; token: string; value?: string }
   | { kind: "value"; flag: string; value: string; valid: readonly string[] }
   | { kind: "plan-word"; scope: string }
-  | { kind: "noun"; noun: string };
+  | { kind: "noun"; noun: string }
+  // A plugin command's name opening a sentence of theirs.
+  | { kind: "command"; name: string; plugin: string };
 
 /**
  * One argument that is nothing but flags and their values is that command,
@@ -40024,6 +39675,13 @@ export function readNextLine(argv: readonly string[]): NextLineReading {
   if (head.includes("--config")) return { kind: "exact" };
   if (head[0] === "--statusline") return { kind: "exact" };
   if (head.length === 1 && (head[0] === "help" || head[0] === "-h")) return { kind: "exact" };
+  // A plugin command owns its argv, so nothing on it is read as next's own.
+  const command = pluginCommandOnLine(args, splitKiroCommandArgs, () => projectPluginCommands({ pluginsEnabled, validScopes }));
+  if (command !== null) {
+    return command.sentence
+      ? { kind: "command", name: command.name, plugin: command.plugin }
+      : { kind: "exact", command: { name: command.name, args: command.args } };
+  }
 
   const words: string[] = [];
   let took = false;
@@ -40225,17 +39883,6 @@ export function learningsRitualRuns(learnings: CeremonyPolicy["learnings"]): boo
   return learnings === "on";
 }
 
-// --- Answer mode (stage-protocol.md section 3, Step 2) ---
-//
-// How the person answers a stage's questions: Guide me, I'll edit the file, or
-// Chat. The first stage with questions asks; later stages in the same piece of
-// work reuse the person's choice and say so in one line. The person changes it
-// by saying so, and the agent records the new choice the same way.
-export type AnswerModeChoice = "guide" | "file" | "chat";
-/** The STAGE_STARTED field recording the mode a stage starts with. */
-export const ANSWER_MODE_FIELD = "Answer Mode";
-/** The DECISION_RECORDED field naming which of the engine's own questions a row is. */
-export const QUESTION_KIND_FIELD = "Question Kind";
 /**
  * The learnings step's question about one correction the person made
  * (stage-protocol-learnings.md section 13): their change, as it follows "You
@@ -40259,32 +39906,8 @@ export const LEARNINGS_NOTE_QUESTION = "Anything to add for next time?";
 export const LEARNINGS_NOTE_CHOICES = ["Nothing to add", "Add a note"] as const;
 export const LEARNINGS_KEEP_QUESTION = "Which notes from this step should I keep as practices for future work?";
 export const LEARNINGS_KEEP_NONE = "Keep none of these";
-/** Its value for the mode question, written by the command the step note hands the agent. */
-export const ANSWER_MODE_QUESTION_KIND = "answer-mode";
 /** Its value for the learnings step's question, written by the command that module names. */
 export const LEARNINGS_NOTE_QUESTION_KIND = "learnings-note";
-export const ANSWER_MODE_LABELS: Record<AnswerModeChoice, string> = {
-  guide: "Guide me",
-  file: "I'll edit the file",
-  chat: "Chat",
-};
-
-/**
- * True when a DECISION_RECORDED block is the mode question: its Question Kind
- * says so (the engine's own command writes it). A row recorded before that
- * field existed is the mode question when it offers exactly the three ways to
- * answer. Its wording never decides: a stage's own question may start the
- * same way ("How would you like to answer support tickets?").
- */
-export function isAnswerModeDecision(block: string): boolean {
-  if (auditBlockField(block, "Checkpoint") !== null) return false;
-  const kind = auditBlockField(block, QUESTION_KIND_FIELD);
-  if (kind !== null) return kind === ANSWER_MODE_QUESTION_KIND;
-  const plain = (text: string) => text.trim().replace(/\u2019/g, "'").toLowerCase();
-  const offered = optionsList(auditBlockField(block, "Options")).map(plain).filter((option) => option !== "");
-  const labels = Object.values(ANSWER_MODE_LABELS).map(plain);
-  return offered.length === labels.length && labels.every((label) => offered.includes(label));
-}
 /**
  * True when a DECISION_RECORDED block is the learnings step's question: its
  * Question Kind says so. A row with no kind is that question when it offers
@@ -40296,7 +39919,7 @@ export function isLearningsNoteDecision(block: string): boolean {
   const kind = auditBlockField(block, QUESTION_KIND_FIELD);
   if (kind !== null) return kind === LEARNINGS_NOTE_QUESTION_KIND;
   const offered = optionsList(auditBlockField(block, "Options"));
-  return LEARNINGS_CORRECTION_CHOICES.every((choice) => offered.includes(choice)) ||
+  return unitTeams().offersLearningsCorrectionChoices((choice) => offered.includes(choice)) ||
     LEARNINGS_NOTE_CHOICES.every((choice) => offered.includes(choice));
 }
 /** Its value for Intent Capture's Assumption Confirmation, written by the command that stage names. */
@@ -40357,9 +39980,10 @@ export function boxPicksAddANote(projectDir: string, messageId?: string): boolea
   try {
     const blocks = readAppendOnlyFileNoFollowOrThrow(auditFilePath(projectDir), "audit shard").toString("utf-8")
       .replace(/\r\n/g, "\n").split("\n---\n");
+    const withdrawn = withdrawnTurnPositions(blocks);
     const isTurn = (block: string) => auditBlockField(block, "Event") === "HUMAN_TURN";
     let turn = blocks.length - 1;
-    while (turn >= 0 && !(isTurn(blocks[turn]) &&
+    while (turn >= 0 && !(isTurn(blocks[turn]) && !withdrawn.has(turn) &&
       (messageId === undefined || auditBlockField(blocks[turn], "Message Id") === messageId))) turn--;
     if (turn < 0) return null;
     const replies: string[] = [];
@@ -40370,143 +39994,6 @@ export function boxPicksAddANote(projectDir: string, messageId?: string): boolea
     return replies.some((reply) => reply.split(", ").includes(LEARNINGS_NOTE_CHOICES[1]));
   } catch {
     return null;
-  }
-}
-const ANSWER_MODE_OTHERS: Record<AnswerModeChoice, string> = {
-  guide: "edit the file or chat",
-  file: "be guided through them here or chat",
-  chat: "be guided through them here or edit the file",
-};
-
-/**
- * The mode a recorded answer to the mode question names: the option label the
- * agent recorded, or its option number. The agent reads what the person meant
- * and records the label; this reads only that exact label or number, so it
- * never judges the person's own words. Anything else names no mode.
- */
-export function answerModeFromReply(details: string | null | undefined): AnswerModeChoice | null {
-  if (!details) return null;
-  const text = details
-    .trim()
-    .replace(/^["'`]+|["'`]+$/g, "")
-    .replace(/\u2019/g, "'")
-    .trim()
-    .toLowerCase();
-  const numbered = /^([123])(?:\s*[.):]\s*(.*))?$/.exec(text);
-  const label = numbered ? (numbered[2] ?? "").trim() : text;
-  const byLabel = (Object.keys(ANSWER_MODE_LABELS) as AnswerModeChoice[])
-    .find((mode) => ANSWER_MODE_LABELS[mode].toLowerCase() === label);
-  if (numbered) {
-    const byNumber = (["guide", "file", "chat"] as const)[Number(numbered[1]) - 1];
-    return label === "" || byLabel === byNumber ? byNumber : null;
-  }
-  return byLabel ?? null;
-}
-
-export interface RecordedAnswerMode {
-  mode: AnswerModeChoice;
-  stage: string;
-  timestamp: string;
-}
-
-/**
- * The person's latest answer to the mode question in this piece of work's
- * main workflow: a QUESTION_ANSWERED that closes an open DECISION_RECORDED
- * whose Decision is the mode question (the same pairing hasPendingDecision
- * reads). Isolated `--single` rows never count. Null when none names a mode.
- */
-export function latestRecordedAnswerMode(
-  projectDir: string,
-  intent?: string,
-  space?: string,
-): RecordedAnswerMode | null {
-  let rows: AuditShardEvent[];
-  try {
-    rows = readAuditShardEvents(projectDir, intent, space);
-  } catch {
-    return null;
-  }
-  const events = rows
-    .filter((row) => DECISION_PAIRING_EVENTS.has(row.event))
-    .filter((row) => !(auditBlockField(row.block, "Workflow") ?? "").startsWith("single-stage:"))
-    .sort((a, b) => {
-      if (a.timestamp !== b.timestamp) return a.timestamp < b.timestamp ? -1 : 1;
-      if (a.shardIndex !== b.shardIndex) return a.shardIndex - b.shardIndex;
-      return a.pos - b.pos;
-    });
-  const open = new Map<string, string | null>();
-  let latest: RecordedAnswerMode | null = null;
-  for (const row of events) {
-    const stage = auditBlockField(row.block, "Stage");
-    if (stage === null) continue;
-    const key = `${stage}\u0000${auditBlockField(row.block, "Unit") ?? ""}`;
-    const before = open.get(key) ?? null;
-    const after = nextOpenDecision(before, row.event, row.block);
-    if (
-      before !== null && after === null && row.event === "QUESTION_ANSWERED" && isAnswerModeDecision(before)
-    ) {
-      const mode = answerModeFromReply(auditBlockField(row.block, "Details"));
-      if (mode !== null) latest = { mode, stage, timestamp: row.timestamp };
-    }
-    open.set(key, after);
-  }
-  return latest;
-}
-
-export interface StageAnswerMode {
-  /** The mode this stage uses without asking; null when it asks. */
-  mode: AnswerModeChoice | null;
-  /** True when this stage presents the mode question before its questions. */
-  ask: boolean;
-  /** The stage whose recorded answer is reused, when the mode came from one. */
-  reused_from: string | null;
-  /** The one line the conductor shows the person about the mode. */
-  notice: string;
-}
-
-/**
- * The answer mode one stage runs with. `projectDir` null skips the recorded
- * choice (a piece of work being created, or an isolated run, has none).
- */
-export function resolveStageAnswerMode(
-  projectDir: string | null,
-  options: { intent?: string; space?: string } = {},
-): StageAnswerMode {
-  const recorded = projectDir === null ? null : latestRecordedAnswerMode(projectDir, options.intent, options.space);
-  if (recorded !== null) {
-    return {
-      mode: recorded.mode,
-      ask: false,
-      reused_from: recorded.stage,
-      notice: `Answering the way you chose earlier: ${ANSWER_MODE_LABELS[recorded.mode]}. ` +
-        `Say if you'd rather ${ANSWER_MODE_OTHERS[recorded.mode]}.`,
-    };
-  }
-  return {
-    mode: null,
-    ask: true,
-    reused_from: null,
-    notice: "Later stages will use this way too. Say any time if you'd rather switch.",
-  };
-}
-
-/**
- * STAGE_STARTED fields recording a reused answer mode, e.g.
- * `Answer Mode: guide (reused from requirements-analysis)`, so the audit shows
- * how a stage that asked no mode question was answered. Empty when the stage
- * asks (its own question and answer are the record) and on any read error.
- */
-export function answerModeStageStartedFields(
-  projectDir: string | null,
-  options: { intent?: string; space?: string } = {},
-): Record<string, string> {
-  try {
-    const mode = resolveStageAnswerMode(projectDir, options);
-    return mode.mode !== null && mode.reused_from !== null
-      ? { [ANSWER_MODE_FIELD]: `${mode.mode} (reused from ${mode.reused_from})` }
-      : {};
-  } catch {
-    return {};
   }
 }
 
@@ -41043,7 +40530,6 @@ export function formatFence(resolution: FenceResolution): string {
 //     AIDLC_UNATTENDED (nobody is watching).
 // ---------------------------------------------------------------------------
 
-export type AuthorityCover = "grant" | "instruction" | "none";
 export type AuthorityActor = "main" | "subagent" | "unattended";
 /** How a grant was proven, for the audit row and the printed line. */
 export type AuthorityGrantSource = "marker-sequence" | "turn-marker" | "dispatch-stamp";
@@ -41532,11 +41018,18 @@ export function sayOnceNoteLine(
  * top-level additionalContext without a word; every other harness's adapter,
  * including an older one still installed in a project, reads the top-level key
  * and rewraps it for its own host. So the line carries both, with the same text.
+ * `firstStepNote` goes only to an adapter that asked the human-turn hook for
+ * it, to say its own way (opencode).
  */
-export function hookContextLine(event: "SessionStart" | "UserPromptSubmit" | "PostToolUse", context: string): string {
+export function hookContextLine(
+  event: "SessionStart" | "UserPromptSubmit" | "PostToolUse",
+  context: string,
+  firstStepNote?: string,
+): string {
   return `${JSON.stringify({
     additionalContext: context,
     hookSpecificOutput: { hookEventName: event, additionalContext: context },
+    ...(firstStepNote === undefined ? {} : { firstStepNote }),
   })}\n`;
 }
 
@@ -41717,16 +41210,6 @@ function appendGuardPolicySetRow(
 }
 
 /** A bounded, human-readable list of changed paths. */
-// A path anyone can name may carry a line break or a control character. In a
-// line the person or the conductor reads it stays one inert line.
-export function inertPath(path: string): string {
-  return path.replace(
-    // biome-ignore lint/suspicious/noControlCharactersInRegex: escaping them is the point
-    /[\u0000-\u001f\u007f-\u009f\u200e\u200f\u2028\u2029\u202a-\u202e\u2066-\u2069]/g,
-    (char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, "0")}`,
-  );
-}
-
 export function renderChangedPaths(paths: readonly string[]): string {
   const shown = paths.slice(0, CHANGE_CONTROL_MAX_LISTED_PATHS).map(inertPath);
   const more = paths.length - shown.length;
@@ -41813,7 +41296,13 @@ export function recordAcceptedChanges(
         (row) => row.event === "CHANGE_ACCEPTED" && acceptedChangeMatchesRow(change, row.block),
       )) continue;
       try {
-        changeControlLedgerAppend(projectDir, "CHANGE_ACCEPTED", acceptedChangeFields(change), selection);
+        // A change the person's message stands behind is theirs; one the Guard
+        // Policy took with nobody asking is not, and names nobody.
+        const theirs = change.messageIds !== undefined && change.messageIds.length > 0;
+        changeControlLedgerAppend(projectDir, "CHANGE_ACCEPTED", {
+          ...acceptedChangeFields(change),
+          ...(theirs ? personGitNameField(projectDir) : {}),
+        }, selection);
       } catch (error) {
         throw new Error(
           `Cannot continue: the accepted change for "${change.stage}"` +
@@ -41941,306 +41430,6 @@ export function parseFieldArgs(args: string[]): Record<string, string> {
   return fields;
 }
 
-// --- Bolt/unit dependency DAG (units-generation 2.7 → runtime compile) ---
-
-// The unit-kind enum: what a Unit of Work IS, so the engine can prune the
-// per-unit construction design matrix to the artifacts that actually apply.
-// A spec unit owes no scalability doc, a packaging unit no business-logic
-// model. Authored once at the 2.7 gate on the units-generation edge block and
-// confirmed by the human; consumed by the stage-schema validator (which shares
-// this constant) and the engine's produces filter. Missing kind = full matrix
-// (conservative default, zero behaviour change for untagged units).
-export const UNIT_KINDS = ["service", "spec", "ui", "packaging", "library"] as const;
-export type UnitKind = (typeof UNIT_KINDS)[number];
-
-export interface UnitDependencyEdge {
-  name: string;
-  depends_on: string[];
-  // Optional per-unit kind (UNIT_KINDS). Absent = full design-artifact matrix.
-  kind?: UnitKind;
-}
-
-// Discriminated result so the two consumers — the required-sections sensor
-// (gate-time validation) and aidlc-runtime compile (DAG emission) — branch on
-// one single source of truth:
-//   - absent    : no fenced ```yaml units: block in the body
-//   - malformed : block present but structurally invalid (duplicate name,
-//                 dangling dependency, self-dependency, non-list value, no units)
-//   - cyclic    : structurally valid edges that contain a dependency cycle
-//   - ok        : units + batches (topological levels; each level sorted
-//                 lexicographically; units with satisfied, non-mutual deps
-//                 share a batch)
-export type BoltDagParse =
-  | { ok: true; units: UnitDependencyEdge[]; batches: string[][] }
-  | { ok: false; reason: "absent" | "malformed" | "cyclic"; detail: string };
-
-// Locate the first fenced ```yaml block whose body declares a top-level
-// `units:` key. Returns the inner block text, or null when no such fence
-// exists. Other fenced blocks (mermaid diagrams, prose examples) are skipped.
-function extractYamlUnitsBlock(body: string): string | null {
-  const lines = body.split(/\r?\n/);
-  for (let i = 0; i < lines.length; i++) {
-    if (/^```ya?ml\s*$/.test(lines[i].trim())) {
-      const inner: string[] = [];
-      let j = i + 1;
-      for (; j < lines.length; j++) {
-        if (/^```\s*$/.test(lines[j].trim())) break;
-        inner.push(lines[j]);
-      }
-      const block = inner.join("\n");
-      if (/^\s*units\s*:/m.test(block)) {
-        return block;
-      }
-      i = j; // not the units block — resume scanning past its close fence
-    }
-  }
-  return null;
-}
-
-function unquoteScalar(s: string): string {
-  const t = s.trim();
-  if (
-    (t.startsWith('"') && t.endsWith('"')) ||
-    (t.startsWith("'") && t.endsWith("'"))
-  ) {
-    return t.slice(1, -1);
-  }
-  return t;
-}
-
-function parseInlineDepsList(raw: string): string[] {
-  const t = raw.trim();
-  if (t === "" || t === "[]") return [];
-  if (t.startsWith("[")) {
-    let close = -1;
-    let quote: "\"" | "'" | null = null;
-    for (let i = 1; i < t.length; i++) {
-      const char = t[i];
-      if (quote !== null) {
-        if (quote === "\"" && char === "\\") {
-          i++;
-        } else if (char === quote) {
-          quote = null;
-        }
-      } else if (char === "\"" || char === "'") {
-        quote = char;
-      } else if (char === "]") {
-        close = i;
-        break;
-      }
-    }
-    if (quote !== null || close === -1) return [];
-    if (!/^[ \t]*(?:#[^\r\n]*)?$/.test(t.slice(close + 1))) return [];
-
-    const body = t.slice(1, close);
-    const items: string[] = [];
-    let start = 0;
-    quote = null;
-    for (let i = 0; i < body.length; i++) {
-      const char = body[i];
-      if (quote !== null) {
-        if (quote === "\"" && char === "\\") {
-          i++;
-        } else if (char === quote) {
-          quote = null;
-        }
-      } else if (char === "\"" || char === "'") {
-        quote = char;
-      } else if (char === ",") {
-        items.push(body.slice(start, i));
-        start = i + 1;
-      }
-    }
-    if (quote !== null) return [];
-    items.push(body.slice(start));
-    return items.map((item) => unquoteScalar(item)).filter((item) => item !== "");
-  }
-  // Bare scalar (rare) — treat as a one-item list.
-  return [unquoteScalar(t)];
-}
-
-// Hand-rolled zero-dep scanner for the `units:` block list. Mirrors the
-// scalarField / listField primitives above (the framework ships no YAML
-// dependency). Throws on a structurally unparseable block; the caller maps
-// the throw to a `malformed` result.
-function parseUnitsBlock(block: string): UnitDependencyEdge[] {
-  const lines = block.split(/\r?\n/);
-  let i = 0;
-  for (; i < lines.length; i++) {
-    if (/^\s*units\s*:/.test(lines[i])) {
-      const after = lines[i].replace(/^\s*units\s*:/, "").trim();
-      if (after !== "") {
-        throw new Error("units: must be a block list, not an inline value");
-      }
-      break;
-    }
-  }
-  if (i >= lines.length) throw new Error("missing units: key");
-  i++; // step past the `units:` line
-
-  const edges: UnitDependencyEdge[] = [];
-  let current: UnitDependencyEdge | null = null;
-  for (; i < lines.length; i++) {
-    const line = lines[i];
-    if (line.trim() === "") continue;
-
-    const nameMatch = line.match(/^\s*-\s+name\s*:\s*(.+?)\s*$/);
-    if (nameMatch) {
-      if (current) edges.push(current);
-      current = { name: unquoteScalar(nameMatch[1]), depends_on: [] };
-      continue;
-    }
-
-    const depMatch = line.match(/^\s*depends_on\s*:\s*(.*)$/);
-    if (depMatch) {
-      if (!current) throw new Error("depends_on: before any - name: entry");
-      current.depends_on = parseInlineDepsList(depMatch[1]);
-      continue;
-    }
-
-    // Optional per-unit kind. Mirrors the depends_on guard: a kind: line
-    // before any - name: is malformed. The value must be one of UNIT_KINDS;
-    // a typo fails loud here (mapped to reason "malformed" by parseBoltDag)
-    // rather than silently falling back to the full matrix. Last-write-wins
-    // on a duplicate kind: line, matching depends_on:'s posture.
-    const kindMatch = line.match(/^\s*kind\s*:\s*(.+?)\s*$/);
-    if (kindMatch) {
-      if (!current) throw new Error("kind: before any - name: entry");
-      const value = unquoteScalar(kindMatch[1]);
-      if (!(UNIT_KINDS as readonly string[]).includes(value)) {
-        throw new Error(
-          `unit "${current.name}" has invalid kind "${value}" ` +
-            `(expected ${UNIT_KINDS.join("|")})`
-        );
-      }
-      current.kind = value as UnitKind;
-      continue;
-    }
-
-    // Block-form dependency item (a bare `- dep` under `depends_on:`).
-    const itemMatch = line.match(/^\s*-\s+(.+?)\s*$/);
-    if (itemMatch && current) {
-      current.depends_on.push(unquoteScalar(itemMatch[1]));
-      continue;
-    }
-
-    throw new Error(`unrecognised line in units block: ${line.trim()}`);
-  }
-  if (current) edges.push(current);
-
-  for (const e of edges) {
-    const nameError = validateUnitName(e.name);
-    if (nameError) throw new Error(nameError);
-  }
-  return edges;
-}
-
-// Kahn's algorithm by level. Each level is a batch — the units whose
-// dependencies are all already placed (satisfied, non-mutual). Levels are
-// sorted lexicographically before emission so the output is deterministic
-// regardless of input order or Set iteration order. Returns null when a
-// cycle remains (no unit has all dependencies satisfied).
-function computeBatches(edges: UnitDependencyEdge[]): string[][] | null {
-  const deps = new Map<string, string[]>();
-  for (const e of edges) deps.set(e.name, e.depends_on);
-  const remaining = new Set(edges.map((e) => e.name));
-  const batches: string[][] = [];
-  while (remaining.size > 0) {
-    const level: string[] = [];
-    for (const name of remaining) {
-      const satisfied = deps.get(name)!.every((dep) => !remaining.has(dep));
-      if (satisfied) level.push(name);
-    }
-    if (level.length === 0) return null; // cycle
-    level.sort();
-    for (const name of level) remaining.delete(name);
-    batches.push(level);
-  }
-  return batches;
-}
-
-// Parse the required fenced ```yaml edge block out of a
-// unit-of-work-dependency.md body and compute the topological batch DAG.
-//
-// The block shape — authored once at the 2.7 gate (knowledge work by the
-// LLM, behind a human approval gate):
-//
-//   ```yaml
-//   units:
-//     - name: auth
-//       kind: service
-//       depends_on: []
-//     - name: api
-//       depends_on: [auth]
-//   ```
-//
-// The optional `kind:` line (UNIT_KINDS) drives the per-unit construction
-// design-artifact pruning; omitting it keeps a unit on the full matrix.
-//
-// Pure data — no model call, no NLP. A given body always parses to the same
-// result, so a hook-fired re-compile of runtime-graph.json stays
-// byte-identical (no model in the path; the determinism invariant holds).
-export function parseBoltDag(body: string): BoltDagParse {
-  const block = extractYamlUnitsBlock(body);
-  if (block === null) {
-    return {
-      ok: false,
-      reason: "absent",
-      detail: "no fenced ```yaml units: block found",
-    };
-  }
-
-  let edges: UnitDependencyEdge[];
-  try {
-    edges = parseUnitsBlock(block);
-  } catch (e) {
-    return { ok: false, reason: "malformed", detail: errorMessage(e) };
-  }
-
-  if (edges.length === 0) {
-    return { ok: false, reason: "malformed", detail: "units: block has no entries" };
-  }
-
-  const names = new Set<string>();
-  const foldedNames = new Map<string, string>();
-  for (const u of edges) {
-    if (names.has(u.name)) {
-      return { ok: false, reason: "malformed", detail: `duplicate unit name: ${u.name}` };
-    }
-    names.add(u.name);
-    const folded = u.name.toLowerCase();
-    const existing = foldedNames.get(folded);
-    if (existing !== undefined && existing !== u.name) {
-      return {
-        ok: false,
-        reason: "malformed",
-        detail: `case-folding unit name collision: "${existing}" and "${u.name}"`,
-      };
-    }
-    foldedNames.set(folded, u.name);
-  }
-  for (const u of edges) {
-    for (const dep of u.depends_on) {
-      if (dep === u.name) {
-        return { ok: false, reason: "malformed", detail: `unit "${u.name}" depends on itself` };
-      }
-      if (!names.has(dep)) {
-        return {
-          ok: false,
-          reason: "malformed",
-          detail: `unit "${u.name}" depends on unknown unit "${dep}"`,
-        };
-      }
-    }
-  }
-
-  const batches = computeBatches(edges);
-  if (batches === null) {
-    return { ok: false, reason: "cyclic", detail: "dependency cycle detected" };
-  }
-  return { ok: true, units: edges, batches };
-}
-
 // The step for a units block the engine cannot read: the exact defect and the
 // shape it reads. Construction walks its Units from this block, so it is the
 // agent's to write from the Units Units Generation already lists, never the
@@ -42283,8 +41472,12 @@ function boltDagMatches(a: ResolvedBoltDag, b: ResolvedBoltDag): boolean {
 // exists: a valid cache is accepted only when its batches and unit kinds still
 // match that artifact. Callers must keep the three states distinct: "none" is a
 // real no-DAG workflow, while "malformed" means the unit set is unknowable and
-// must fail closed.
-export function resolveBoltDag(
+// must fail closed. A Unit's build sees only its own Unit.
+export function resolveBoltDag(projectDir: string, intent?: string, space?: string): BoltDagResolution {
+  return unitTeams().onlyTheBuildsUnit(projectDir, resolveAuthoredBoltDag(projectDir, intent, space), intent, space);
+}
+
+function resolveAuthoredBoltDag(
   projectDir: string,
   intent?: string,
   space?: string,
@@ -42387,84 +41580,4 @@ export function filterProducesByKind(
     const kinds = producesKinds[name];
     return kinds === undefined || kinds.includes(unitKind);
   });
-}
-
-// -----------------------------------------------------------------------------
-// State-schema-version classification (shared by runtime + doctor)
-// -----------------------------------------------------------------------------
-// The persisted `aidlc-state.md` carries a `- **State Version**: N` line naming
-// the state-graph schema the workflow was created under. v8 renamed the Inception
-// `application-design` stage to `domain-design` and inserted `contract-design`,
-// so a pre-v8 state file's stage rows no longer match the compiled graph. An
-// incompatible state must be refused up front by BOTH runtime commands
-// (aidlc-orchestrate.ts `next`/`report`) and by `aidlc --doctor`, and both
-// callers must classify the state identically — otherwise the doctor and the
-// runtime disagree on whether a state is "malformed" vs "future" vs "past".
-// classifyStateVersion() is the single source of truth for that classification,
-// so a new schema bump only touches CURRENT_STATE_VERSION in this file.
-
-/** The current state-graph schema version. Bump when the graph adds/renames/removes rows. */
-export const CURRENT_STATE_VERSION = "8";
-
-export type StateVersionClassification =
-  | { kind: "ok" }
-  | { kind: "unparseable"; message: string }
-  | { kind: "past"; version: string; message: string }
-  | { kind: "future"; version: string; message: string };
-
-/**
- * Classify a state-file's `State Version` field.
- *
- * `unparseable` covers: missing field, empty value, non-numeric token, or
- * trailing content after the numeric token (e.g. `State Version: 8 garbage`).
- * `past`/`future` cover explicit numeric versions on either side of the current
- * one. `ok` is the current version with no trailing content.
- *
- * The parser uses horizontal whitespace only (`[ \t]*`) to avoid a `\s*` regex
- * that would span the newline after an empty value and capture the leading `-`
- * of the next state bullet as a bogus version. The tail is anchored to the end
- * of the line, so trailing content on the value line is rejected — a schema
- * token must be a bare integer on its own line.
- */
-export function classifyStateVersion(stateContent: string): StateVersionClassification {
-  const unparseableMessage =
-    "Incompatible workflow state: the State Version field is missing, empty, " +
-    "or unparseable in aidlc-state.md, so this state cannot be matched to the " +
-    `current v${CURRENT_STATE_VERSION} stage graph and cannot be advanced safely. ` +
-    "Archive your workspace ('mv aidlc aidlc.archive') and start a fresh " +
-    "workflow (describe what to build), or finish this workflow on the prior " +
-    `shell. Run \`${entrySkillInvocation()} --doctor\` for the full diagnosis.`;
-  // Anchor the tail with `[ \t]*$`: the schema token is a bare integer with
-  // no trailing content on the line, so `State Version: 8 garbage` fails to
-  // match and falls into the unparseable branch.
-  const versionMatch = stateContent.match(/^- \*\*State Version\*\*:[ \t]*(\S+)[ \t]*$/m);
-  if (versionMatch === null) return { kind: "unparseable", message: unparseableMessage };
-  const v = versionMatch[1];
-  if (!/^\d+$/.test(v)) return { kind: "unparseable", message: unparseableMessage };
-  if (v === CURRENT_STATE_VERSION) return { kind: "ok" };
-  if (Number(v) > Number(CURRENT_STATE_VERSION)) {
-    return {
-      kind: "future",
-      version: v,
-      message:
-        `Incompatible workflow state: State Version ${v} is newer than the ` +
-        `current v${CURRENT_STATE_VERSION} stage graph this build understands, so ` +
-        "it cannot be advanced safely. Upgrade the framework to a build that ships " +
-        `state schema v${v} (or newer), or finish this workflow on the shell that ` +
-        `produced it. Run \`${entrySkillInvocation()} --doctor\` for the full diagnosis.`,
-    };
-  }
-  return {
-    kind: "past",
-    version: v,
-    message:
-      `Incompatible workflow state: State Version ${v} predates the current ` +
-      `v${CURRENT_STATE_VERSION} stage graph. v8 renamed the Inception ` +
-      "`application-design` stage to `domain-design` and inserted " +
-      "`contract-design`, so this state's stage rows no longer match the graph " +
-      "and cannot be advanced safely. Archive your workspace " +
-      `('mv aidlc aidlc.v${v}-archive') and start a fresh workflow (describe what ` +
-      `to build), or finish this workflow on the prior shell. Run \`${entrySkillInvocation()} --doctor\` ` +
-      "for the full diagnosis.",
-  };
 }

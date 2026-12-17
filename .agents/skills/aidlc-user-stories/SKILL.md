@@ -3,7 +3,7 @@ name: aidlc-user-stories
 generated-by: aidlc-runner-gen
 description: >
   Run the AI-DLC `user-stories` stage (inception phase) in isolation, without
-  advancing the main workflow. Packages `/aidlc --stage user-stories --single`:
+  advancing the main workflow. Packages `$aidlc --stage user-stories --single`:
   the engine emits one run-stage directive for user-stories and its gate, the
   conductor runs it, then the single-stage run commits a synthetic-id pair and
   stops. The main workflow's Current Stage is never touched.
@@ -14,7 +14,7 @@ user-invocable: true
 # AI-DLC Stage Runner - user-stories
 
 Run the `user-stories` stage on its own. This is opt-in packaging over
-`/aidlc --stage user-stories --single`; the same stage is always reachable via
+`$aidlc --stage user-stories --single`; the same stage is always reachable via
 that flag without this skill.
 
 ## Steps

@@ -127,7 +127,7 @@ Discard parks each attempt; its snapshot remains
 recoverable with `aidlc engine worktree restore --slug <slug>` in a
 separate restored checkout, never as current-attempt evidence. Do not spend a worker turn per unit: after
 `prepare`, run
-`check <unit> --check-cmd '<the convergence check the project runs>'` on every unit
+`check <unit>` on every unit
 FIRST. A unit already green needs no builder turn, but before putting it in
 `finalize --claimed`, dispatch code-generation's reviewer in that fresh
 worktree and record a terminal current-attempt `REVIEW_COMPLETED`. `finalize`
@@ -173,6 +173,13 @@ options:
     description: Stop here; the workflow can resume later.
 ```
 
+At a lead's project whose Units others take, a Unit the diagnosis names that
+someone else built and merged keeps "Retry with fix" (description: it is taken
+back and fixed here, on top of what they merged), with one more option beside
+it: **Send it back to <who built it> with this failure** (description: they get
+it back in the failure's own words, and it waits for them here). The step
+`next --stage code-generation --unit <unit>` returns says how to do either.
+
 Choose the variant by whether rung 2's classify-and-estimate step actually
 produced an impact-estimated candidate fix — never render the impact-estimated template's
 `Candidate fix` / `Retry with fix` slots with placeholder or invented
@@ -202,7 +209,7 @@ meant to run without the human). The conductor decides deterministically from
 the Loop-Back Log's planned fix: **Modify** for the unit(s) the fix targets,
 **Keep** for all other units, **Modify** for build-and-test itself on re-entry
 (Redo is forbidden there — it would erase the Loop-Back Log). Every
-auto-decision is still audited via `aidlc-state.ts reuse-artifact <slug>
+auto-decision is still audited via `aidlc engine state reuse-artifact <slug>
 --decision <keep|modify> --artifacts "<comma-separated list of existing
 artifacts found>"`. In receipt mode apply those decisions inside each emitted
 per-unit replay between `unit start` and the fresh reviewer / `unit complete`;
@@ -221,7 +228,7 @@ apply the planned fix through the override. In receipt mode, apply it inline
 while the units re-run. Both use **Modify** for the unit(s) the fix targets,
 **Keep** for all other units, and **Modify** for build-and-test itself on
 re-entry (Redo is forbidden there — it would erase the Loop-Back Log), audited
-via the same `aidlc-state.ts reuse-artifact <slug> --decision <keep|modify>
+via the same `aidlc engine state reuse-artifact <slug> --decision <keep|modify>
 --artifacts "<comma-separated list of existing artifacts found>"` call. After
 those decisions, dispatch the declared reviewer for every applicable unit and
 record fresh current-attempt reviews BEFORE presenting the settle/approval
