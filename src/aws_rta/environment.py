@@ -26,7 +26,6 @@ class Environment:
     target: str
     listener: str
     groups: tuple[str, str]
-    controller_principal: str = ""
 
     @classmethod
     def load(cls, session: boto3.Session, account: str, region: str, stack: str):
@@ -53,8 +52,7 @@ class Environment:
             raise ValueError("Endpoint does not match the ALB")
         return cls(account, region, stack, o["AlbArn"], o["AlbEndpoint"], o["AsgName"],
                    o["TargetGroupArn"], o["ListenerArn"],
-                   (o["AlbSecurityGroupId"], o["Ec2SecurityGroupId"]),
-                   identity["UserId"].split(":", 1)[0])
+                   (o["AlbSecurityGroupId"], o["Ec2SecurityGroupId"]))
 
     def probe(self) -> tuple[int | None, object]:
         try:

@@ -8,8 +8,8 @@ pytestmark = pytest.mark.integration
 
 
 def test_live_inject_and_restore():
-    if os.environ.get("AWS_RTA_ALLOW_INTEGRATION_CHANGE") != "1":
-        pytest.skip("AWS_RTA_ALLOW_INTEGRATION_CHANGE=1 is required")
+    if os.environ.get("ALLOW_INTEGRATION_CHANGE") != "1":
+        pytest.skip("ALLOW_INTEGRATION_CHANGE=1 is required")
     from aws_rta.benchmark import environment_lock
 
     env, scenario = environment("alb-503")

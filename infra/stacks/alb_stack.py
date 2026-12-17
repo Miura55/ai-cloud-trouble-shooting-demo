@@ -57,12 +57,16 @@ class AlbStack(Stack):
         )
         user_data = ec2.UserData.for_linux()
         user_data.add_commands(USER_DATA.removeprefix("#!/bin/bash\n"))
-        asg = autoscaling.AutoScalingGroup(
-            self, "Asg", vpc=vpc, min_capacity=1, max_capacity=2, desired_capacity=1,
-            vpc_subnets=ec2.SubnetSelection(subnet_type=ec2.SubnetType.PRIVATE_ISOLATED),
+        launch_template = ec2.LaunchTemplate(
+            self, "LaunchTemplate",
             instance_type=ec2.InstanceType(instance_type),
             machine_image=ec2.MachineImage.latest_amazon_linux2023(),
             security_group=ec2_sg, user_data=user_data, require_imdsv2=True,
+        )
+        asg = autoscaling.AutoScalingGroup(
+            self, "Asg", vpc=vpc, min_capacity=1, max_capacity=2, desired_capacity=1,
+            vpc_subnets=ec2.SubnetSelection(subnet_type=ec2.SubnetType.PRIVATE_ISOLATED),
+            launch_template=launch_template,
         )
         listener = alb.add_listener("Listener", port=80, open=False)
         target = listener.add_targets(

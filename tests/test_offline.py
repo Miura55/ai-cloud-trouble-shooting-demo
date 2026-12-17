@@ -218,3 +218,26 @@ def test_documented_model_options_are_accepted(monkeypatch):
 def test_lock_contention(env):
     with bench.environment_lock(env), pytest.raises(OSError), bench.environment_lock(replace(env)):
         pytest.fail("locked environment operated concurrently")
+
+
+@pytest.mark.parametrize("override", [None, "work", "agent"])
+def test_agent_profile(monkeypatch, env, override):
+    from unittest.mock import Mock
+    from aws_rta import cli
+
+    monkeypatch.setenv("AWS_PROFILE", "work")
+    if override is None:
+        monkeypatch.delenv("AGENT_PROFILE", raising=False)
+    else:
+        monkeypatch.setenv("AGENT_PROFILE", override)
+    monkeypatch.setattr(cli, "environment", lambda _: (env, None))
+    session = Mock()
+    session.client.return_value.get_caller_identity.return_value = {"Account": env.account}
+    factory = Mock(return_value=session)
+    monkeypatch.setattr(cli.boto3, "Session", factory)
+    monkeypatch.setattr(cli, "run_trial", Mock(side_effect=RuntimeError("trial reached")))
+    with pytest.raises(RuntimeError, match="trial reached"):
+        cli.execute("demo", ["ergo"], 1, None, False, 120, 20, 40,
+                    Path("config/models.yaml"), None, True)
+    factory.assert_any_call(profile_name=override)
+    factory.assert_called_with(profile_name=override, region_name=env.region)

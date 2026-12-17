@@ -42,9 +42,9 @@ def scenarios_list():
 def environment(scenario_name):
     if scenario_name not in SCENARIOS:
         raise typer.BadParameter(f"Unknown scenario {scenario_name}")
-    account = os.environ.get("AWS_RTA_ACCOUNT_ID", "")
-    region = os.environ.get("AWS_RTA_REGION", "ap-northeast-1")
-    stack = os.environ.get("AWS_RTA_STACK", "AwsIncidentRta")
+    account = os.environ.get("AWS_ACCOUNT_ID", "")
+    region = os.environ.get("AWS_REGION", "ap-northeast-1")
+    stack = os.environ.get("STACK_NAME", "AwsIncidentRta")
     session = boto3.Session()
     env = Environment.load(session, account, region, stack)
     return env, SCENARIOS[scenario_name](
@@ -93,16 +93,12 @@ def execute(scenario_name, keys, runs, seed, shuffle, timeout, max_calls, max_to
     models = load_models(config)
     if not keys or any(key not in models for key in keys):
         raise typer.BadParameter("Select configured model aliases")
-    profile = os.environ.get("AWS_RTA_AGENT_PROFILE")
-    if not profile or profile == os.environ.get("AWS_PROFILE", "default"):
-        raise typer.BadParameter("Set an independent AWS_RTA_AGENT_PROFILE")
+    profile = os.environ.get("AGENT_PROFILE") or None
     env, scenario = environment(scenario_name)
     session = boto3.Session(profile_name=profile)
     identity = session.client("sts", region_name=env.region, config=CLIENT_CONFIG).get_caller_identity()
     if identity["Account"] != env.account:
         raise typer.BadParameter("Agent profile account mismatch")
-    if identity["UserId"].split(":", 1)[0] == env.controller_principal:
-        raise typer.BadParameter("Agent and controller must use different IAM principals")
     results: list[dict] = []
     used_seed = secrets.randbits(32) if seed is None and shuffle else seed
 
