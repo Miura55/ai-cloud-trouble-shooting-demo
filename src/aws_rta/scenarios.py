@@ -7,6 +7,7 @@ EXPECTED = {"status": "ok", "message": "AWS RTA Challenge Completed"}
 
 
 class Scenario(Protocol):
+    def existing_fault(self) -> bool: ...
     def inject(self) -> None: ...
     def verify(self) -> dict[str, bool]: ...
     def reset(self) -> None: ...
@@ -51,9 +52,16 @@ class Alb503:
                 raise TimeoutError("AWS environment did not reach the required state")
             time.sleep(min(self.interval, max(0, deadline - time.monotonic())))
 
+    def existing_fault(self) -> bool:
+        return not self._group()["TargetGroupARNs"] and self.env.probe()[0] == 503
+
     def inject(self) -> None:
-        if not all(self.verify().values()):
-            raise RuntimeError("A healthy baseline is required")
+        failed = [key for key, passed in self.verify().items() if not passed]
+        if failed:
+            raise RuntimeError(
+                f"A healthy baseline is required. Failed checks: {', '.join(failed)}. "
+                "Run 'aws-rta scenario status alb-503' to check the current state."
+            )
         self.mutation_attempted = True
         self.asg.detach_load_balancer_target_groups(
             AutoScalingGroupName=self.env.asg, TargetGroupARNs=[self.env.target]

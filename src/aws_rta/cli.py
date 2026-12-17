@@ -11,20 +11,32 @@ from rich.console import Console
 from rich.live import Live
 from rich.markup import escape
 from rich.panel import Panel
+from rich.table import Table
 
-from .benchmark import environment_lock, run_trial, save_results, schedule
+from .benchmark import (
+    ManualFaultRequired,
+    environment_lock,
+    run_trial,
+    save_results,
+    schedule,
+)
 from .config import load_models
 from .environment import CLIENT_CONFIG, Environment
 from .reports import charts, table
 from .scenarios import SCENARIOS
 
 app = typer.Typer(no_args_is_help=True)
+infra_app = typer.Typer()
+app.add_typer(infra_app, name="infra")
 models_app = typer.Typer()
 scenario_app = typer.Typer()
 app.add_typer(models_app, name="models")
 app.add_typer(scenario_app, name="scenario")
 console = Console()
-DEFAULT_CONFIG = Path("config/models.yaml")
+PROJECT_ROOT = Path(__file__).resolve().parents[2]
+DEFAULT_CONFIG = PROJECT_ROOT / "config/models.yaml"
+if not DEFAULT_CONFIG.is_file():
+    DEFAULT_CONFIG = Path("config/models.yaml")
 DEFAULT_OUTPUT = Path("results/benchmark.json")
 
 
@@ -39,14 +51,60 @@ def scenarios_list():
     console.print("\n".join(SCENARIOS))
 
 
-def environment(scenario_name):
-    if scenario_name not in SCENARIOS:
-        raise typer.BadParameter(f"Unknown scenario {scenario_name}")
+def load_stack():
     account = os.environ.get("AWS_ACCOUNT_ID", "")
     region = os.environ.get("AWS_REGION", "ap-northeast-1")
     stack = os.environ.get("STACK_NAME", "AwsIncidentRta")
     session = boto3.Session()
     env = Environment.load(session, account, region, stack)
+    return env, session
+
+
+@infra_app.command("status")
+def infra_status():
+    """Show the deployed stack and live HTTP response without changing resources."""
+    env, session = load_stack()
+
+    def client(service):
+        return session.client(service, region_name=env.region, config=CLIENT_CONFIG)
+
+    group, = client("autoscaling").describe_auto_scaling_groups(
+        AutoScalingGroupNames=[env.asg]
+    )["AutoScalingGroups"]
+    targets = client("elbv2").describe_target_health(
+        TargetGroupArn=env.target
+    )["TargetHealthDescriptions"]
+    ids = [item["InstanceId"] for item in group["Instances"]]
+    states = {}
+    if ids:
+        reservations = client("ec2").describe_instances(InstanceIds=ids)["Reservations"]
+        states = {i["InstanceId"]: i["State"]["Name"] for r in reservations for i in r["Instances"]}
+    status_code, _ = env.probe()
+    attached = env.target in group["TargetGroupARNs"]
+    healthy = sum(t["TargetHealth"]["State"] == "healthy" for t in targets)
+    view = Table(title=f"{env.stack} · {env.region}")
+    view.add_column("Resource")
+    view.add_column("State")
+    view.add_column("Details")
+    view.add_row("ALB", env.alb_state, env.endpoint)
+    view.add_row("ASG", f"{len(ids)} / {group['DesiredCapacity']} desired", env.asg)
+    for instance in ids:
+        view.add_row("EC2", states.get(instance, "unknown"), instance)
+    view.add_row("ASG → TG", "attached" if attached else "detached",
+                 env.target.split("/")[-2], style="green" if attached else "red")
+    view.add_row("Targets", f"{healthy} healthy", f"{len(targets)} registered")
+    for target in targets:
+        view.add_row("Target", target["TargetHealth"]["State"], target["Target"]["Id"])
+    view.add_row("HTTP", str(status_code) if status_code else "unreachable", "GET /",
+                 style="green" if status_code == 200 else "red")
+    console.print(view)
+
+
+def environment(scenario_name):
+    if scenario_name not in SCENARIOS:
+        raise typer.BadParameter(f"Unknown scenario {scenario_name}")
+    env, session = load_stack()
+    region = env.region
     return env, SCENARIOS[scenario_name](
         env, session.client("autoscaling", region_name=region, config=CLIENT_CONFIG),
         session.client("elbv2", region_name=region, config=CLIENT_CONFIG),
@@ -87,12 +145,27 @@ def status(name: str):
     console.print_json(data=scenario.verify())
 
 
+def format_cost(row):
+    if row["estimated_cost_usd"] is not None:
+        return f"Est. USD {row['estimated_cost_usd']:.6f}"
+    if row["observed_cost_usd"] is not None:
+        return (f"Partial USD {row['observed_cost_usd']:.6f} "
+                f"({row['priced_calls']}/{row['llm_calls']} calls)")
+    return "USD N/A"
+
+
 def execute(scenario_name, keys, runs, seed, shuffle, timeout, max_calls, max_tools,
-            config, output, allow_change):
+            config, output, allow_change, *, manual_fault=False):
     require_permission(allow_change)
     models = load_models(config)
+    requested = keys
+    keys = [key.strip() for key in requested]
     if not keys or any(key not in models for key in keys):
-        raise typer.BadParameter("Select configured model aliases")
+        raise typer.BadParameter(
+            f"Requested {requested!a}. Available aliases: {', '.join(models)}. "
+            f"Config: {config.resolve()}",
+            param_hint="--model" if manual_fault else "--models",
+        )
     profile = os.environ.get("AGENT_PROFILE") or None
     env, scenario = environment(scenario_name)
     session = boto3.Session(profile_name=profile)
@@ -128,14 +201,20 @@ def execute(scenario_name, keys, runs, seed, shuffle, timeout, max_calls, max_to
 
                 show("Preparing environment")
                 row = run_trial(key, model, scenario_name, scenario, trial_session, timeout,
-                                max_calls, max_tools, show, save)
+                                max_calls, max_tools, show, save, manual_fault=manual_fault)
+                recovery = row["recovery_time_seconds"]
+                recovery_label = f"{recovery:.2f} s" if recovery is not None else "N/A"
                 live.update(Panel(
                     f"{'SUCCESS' if row['success'] else 'FAILED'}"
-                    f"  ·  Recovery {row['recovery_time_seconds']} s"
+                    f"  ·  Recovery {recovery_label}"
                     f"  ·  Task {row['total_time_seconds']:.2f} s"
-                    f"  ·  Tokens {row['total_tokens']}  ·  USD {row['estimated_cost_usd']}"
+                    f"  ·  Tokens {row['total_tokens']}  ·  {format_cost(row)}"
                     f"  ·  Tools {row['tool_calls']}", title=escape(model.name),
                 ), refresh=True)
+            if row.get("agent_error"):
+                console.print(f"Agent error: {row['agent_error']}", markup=False)
+                if row.get("aws_error_message"):
+                    console.print(row["aws_error_message"], markup=False, highlight=False)
 
 
 @app.command()
@@ -145,8 +224,13 @@ def run(scenario: Annotated[str, typer.Option()], model: Annotated[str, typer.Op
         max_calls: Annotated[int, typer.Option(min=1)] = 20,
         max_tools: Annotated[int, typer.Option(min=1)] = 40,
         config: Path = DEFAULT_CONFIG, output: Path = DEFAULT_OUTPUT):
-    execute(scenario, [model], 1, None, False, timeout, max_calls, max_tools,
-            config, output, allow_change)
+    """Investigate a manually injected fault without automatic injection or reset."""
+    try:
+        execute(scenario, [model], 1, None, False, timeout, max_calls, max_tools,
+                config, output, allow_change, manual_fault=True)
+    except ManualFaultRequired as error:
+        typer.echo(str(error), err=True)
+        raise typer.Exit(1) from error
 
 
 @app.command()

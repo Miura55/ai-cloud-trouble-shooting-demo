@@ -26,6 +26,7 @@ class Environment:
     target: str
     listener: str
     groups: tuple[str, str]
+    alb_state: str = "unknown"
 
     @classmethod
     def load(cls, session: boto3.Session, account: str, region: str, stack: str):
@@ -44,15 +45,18 @@ class Environment:
             if len(parts) != 6 or parts[2:5] != ["elasticloadbalancing", region, account]:
                 raise ValueError("Stack output ARN does not match the configured environment")
         endpoint = urlsplit(o["AlbEndpoint"])
-        if endpoint.scheme != "http" or not endpoint.hostname or endpoint.netloc != endpoint.hostname or endpoint.path or endpoint.query or endpoint.fragment:
+        if (endpoint.scheme != "http" or not endpoint.hostname
+                or endpoint.netloc.lower() != endpoint.hostname
+                or endpoint.path or endpoint.query or endpoint.fragment):
             raise ValueError("Invalid ALB endpoint")
         elb = session.client("elbv2", region_name=region, config=CLIENT_CONFIG)
         alb, = elb.describe_load_balancers(LoadBalancerArns=[o["AlbArn"]])["LoadBalancers"]
-        if alb["DNSName"] != endpoint.hostname:
+        if alb["DNSName"].lower() != endpoint.hostname:
             raise ValueError("Endpoint does not match the ALB")
         return cls(account, region, stack, o["AlbArn"], o["AlbEndpoint"], o["AsgName"],
                    o["TargetGroupArn"], o["ListenerArn"],
-                   (o["AlbSecurityGroupId"], o["Ec2SecurityGroupId"]))
+                   (o["AlbSecurityGroupId"], o["Ec2SecurityGroupId"]),
+                   alb.get("State", {}).get("Code", "unknown"))
 
     def probe(self) -> tuple[int | None, object]:
         try:

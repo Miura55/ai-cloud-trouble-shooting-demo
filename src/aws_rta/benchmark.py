@@ -9,12 +9,15 @@ import uuid
 from contextlib import contextmanager
 from pathlib import Path
 
+from botocore.exceptions import ClientError
+
 from .agents import Budget, make_agent
 
 CSV_FIELDS = ("run_id", "scenario", "model", "model_id", "region", "success",
               "recovery_time_seconds", "total_time_seconds", "llm_time_seconds",
               "tool_time_seconds", "input_tokens", "output_tokens", "llm_calls",
-              "tool_calls", "estimated_cost_usd", "timeout", "validation_result")
+              "tool_calls", "estimated_cost_usd", "observed_cost_usd", "priced_calls", "timeout",
+              "no_unnecessary_changes", "validation_result")
 
 
 @contextmanager
@@ -62,6 +65,21 @@ def estimate_cost(model, usage):
     return total if usage else None
 
 
+def cost_summary(model, usage, calls):
+    costs = [estimate_cost(model, [item]) for item in usage]
+    priced = [cost for cost in costs if cost is not None]
+    observed = sum(priced) if priced else None
+    complete = len(usage) == calls and calls > 0
+    return {
+        "estimated_cost_usd": observed if complete and len(priced) == calls else None,
+        "observed_cost_usd": observed,
+        "priced_calls": len(priced),
+        "usage_complete": complete and all(
+            "inputTokens" in item and "outputTokens" in item for item in usage
+        ),
+    }
+
+
 def save_results(path: Path, runs: list[dict]):
     path.parent.mkdir(parents=True, exist_ok=True)
     temp = path.with_suffix(".json.tmp")
@@ -75,9 +93,23 @@ def save_results(path: Path, runs: list[dict]):
             writer.writerow({**run, "validation_result": json.dumps(run["validation_result"])})
 
 
-def run_trial(key, model, name, scenario, session, timeout, max_calls, max_tools, event, save):
+class ManualFaultRequired(RuntimeError):
+    """The selected scenario is not ready for a manual demo."""
+
+
+def run_trial(key, model, name, scenario, session, timeout, max_calls, max_tools, event, save,
+              *, manual_fault=False):
     try:
-        scenario.inject()
+        if manual_fault:
+            if not scenario.existing_fault():
+                raise ManualFaultRequired(
+                    "ASG の切り離しと HTTP 503 を確認できませんでした。"
+                    "正常時は次のコマンドで障害を投入してください。\n"
+                    f"uv run aws-rta scenario inject {name} --allow-change"
+                )
+            event("Existing HTTP 503 confirmed. Starting investigation.")
+        else:
+            scenario.inject()
         start = time.monotonic()
         deadline = start + timeout
         budget = Budget(deadline, max_calls, max_tools, event)
@@ -86,6 +118,7 @@ def run_trial(key, model, name, scenario, session, timeout, max_calls, max_tools
         recovery = None
         verification_error = None
         failure = None
+        aws_error_message = None
 
         def monitor():
             nonlocal recovery, verification_error
@@ -108,6 +141,10 @@ def run_trial(key, model, name, scenario, session, timeout, max_calls, max_tools
             agent(scenario.prompt())
         except Exception as error:  # noqa: BLE001 - preserve failed agent trial
             failure = type(error).__name__
+            if isinstance(error, ClientError):
+                aws_error = error.response.get("Error", {})
+                failure = aws_error.get("Code") or failure
+                aws_error_message = aws_error.get("Message")
         finally:
             agent_finished = time.monotonic()
             if failure is None:
@@ -121,7 +158,7 @@ def run_trial(key, model, name, scenario, session, timeout, max_calls, max_tools
         except Exception as error:  # noqa: BLE001 - persist failed verification
             verification_error = type(error).__name__
             validation = {"verifier_available": False}
-        validation["no_unnecessary_changes"] = all(
+        no_unnecessary_changes = all(
             change["operation"] == "attach" for change in budget.changes
         ) and len(budget.changes) <= 1
         if recovery is None and all(validation.values()) and time.monotonic() <= deadline:
@@ -158,16 +195,16 @@ def run_trial(key, model, name, scenario, session, timeout, max_calls, max_tools
             "tool_counts": dict(budget.tools), "tool_errors": budget.errors,
             "changes": budget.changes, "change_attempts": len(budget.changes),
             "poll_interval_seconds": scenario.interval,
-            "estimated_cost_usd": estimate_cost(model, budget.usage) if len(budget.usage) == budget.calls else None,
-            "observed_cost_usd": estimate_cost(model, budget.usage),
-            "usage_complete": len(budget.usage) == budget.calls,
+            **cost_summary(model, budget.usage, budget.calls),
             "per_call_usage": budget.usage,
             "timeout": timed_out,
+            "no_unnecessary_changes": no_unnecessary_changes,
             "validation_result": validation, "agent_error": failure,
             "verification_error": verification_error,
         }
         save(result)
-        return result
+        # AWS diagnostics can include account identifiers. Keep them out of saved reports.
+        return {**result, "aws_error_message": aws_error_message} if aws_error_message else result
     finally:
-        if scenario.mutation_attempted:
+        if not manual_fault and scenario.mutation_attempted:
             scenario.reset()

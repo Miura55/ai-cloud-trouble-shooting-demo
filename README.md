@@ -1,6 +1,6 @@
 # Amazon Ergo vs Claude — AWS障害対応RTA
 
-同じALB 503障害をAmazon Ergo、Claude Sonnet、Claude Haikuに提示し、復旧時間、成功率、推論料金を比較するLT向けベンチマークです。
+同じALB 503障害をAmazon Ergo、Claude Sonnet 4.6、Claude Opus 4.6に提示し、復旧時間、成功率、推論料金を比較するLT向けベンチマークです。
 
 ```mermaid
 flowchart TD
@@ -84,21 +84,65 @@ cd ..
 
 ## 障害シナリオと比較
 
-まず正常状態を確認します。投入とリセットは単独でも確認できます。比較は各試行で障害投入から正常化まで実行するため、単独投入した場合は先にリセットしてください。
+### インフラの状態を一覧で確認する
+
+```bash
+uv run aws-rta infra status
+```
+
+検証スタックの ALB、ASG の現在台数と希望台数、EC2、ターゲットグループ（TG）との紐付け、ターゲットごとの状態、HTTP 応答を表示します。障害投入前後や復旧後に繰り返し実行できます。AWS リソースの変更や Bedrock の呼び出しは行いません。
+
+障害時は ALB が `active`、EC2 が `running` でも、`ASG → TG` が `detached` になり、HTTP 503 が返ります。`unreachable` は HTTP 応答を取得できなかったことを示します。
+
+### 正常状態を確認する
 
 ```bash
 uv run aws-rta scenario status alb-503
 ```
 
-### 手動で障害を投入してリセットする（任意）
+次のように **5項目すべてが `true`** なら、障害を投入できる状態です。
+
+```json
+{
+  "http_200": true,
+  "expected_response": true,
+  "asg_attached": true,
+  "healthy_target": true,
+  "expected_topology": true
+}
+```
+
+ALB はターゲットグループを通じて EC2 にリクエストを転送します。Auto Scaling Group（ASG）は EC2 を管理し、ターゲットグループへの登録と解除を行います。
+
+| 項目 | `true` になる条件 |
+|---|---|
+| `http_200` | ALB にアクセスすると HTTP 200 が返る |
+| `expected_response` | レスポンスの JSON が `{"status": "ok", "message": "AWS RTA Challenge Completed"}` と一致する |
+| `asg_attached` | ASG に対象のターゲットグループが紐付いている |
+| `healthy_target` | 対象のターゲットグループに、ヘルスチェックが正常な ASG 配下の EC2 が1台以上ある |
+| `expected_topology` | ASG に紐付くターゲットグループが対象の1つだけで、登録されたすべてのターゲットがその ASG に属している |
+
+`alb-503` では、ASG からターゲットグループを切り離して HTTP 503 を発生させます。切り離しとターゲットの登録解除が完了すると、通常は5項目すべてが `false` になります。反映中は項目ごとに値が変わるタイミングが異なります。
+
+**制限時間内に5項目すべてが `true` に戻り、最終確認でも維持できていれば `SUCCESS` です。** 例えば、EC2 を直接登録して HTTP 200 が返るようになっても、ASG とターゲットグループの紐付けが切れたままなら、`asg_attached` と `expected_topology` は `false` のままです。
+
+追加操作の有無は JSON・CSV の `no_unnecessary_changes` に記録します。追加操作があっても復旧の判定や成功率には影響しません。
+
+### 手動で障害を投入する
+
+単体デモでは、先に障害を手動で投入します。投入済みなら状態確認だけ行ってください。
 
 ```bash
 uv run aws-rta scenario inject alb-503 --allow-change
+```
+
+```bash
 uv run aws-rta scenario status alb-503
-uv run aws-rta scenario reset alb-503 --allow-change
 ```
 
 ### 1モデルで復旧を試す
+
+`run` は ASG にターゲットグループがなく、ALB が HTTP 503 を返している場合、そのまま調査を開始します。条件を満たさない場合は環境を変更せずに終了します。
 
 ```bash
 uv run aws-rta run \
@@ -107,12 +151,34 @@ uv run aws-rta run \
   --allow-change
 ```
 
+結果の料金は、Bedrock から取得した使用量と `config/models.yaml` の100万トークンあたりの単価で計算した推定額です。インフラ費用は含みません。
+
+| 表示例 | 意味 |
+|---|---|
+| `Est. USD 0.012000` | すべてのモデル呼び出しの推定額 |
+| `Partial USD 0.009000 (3/4 calls)` | 4回中3回分の小計。試行全体の料金比較からは除外 |
+| `USD N/A` | 算出に必要な使用量または単価が不足 |
+
+### 復旧状態を確認する
+
+```bash
+uv run aws-rta scenario status alb-503
+```
+
+手動で投入した障害は自動リセットされません。復旧に失敗した場合やデモを中断する場合は、次のコマンドで正常状態に戻せます。
+
+```bash
+uv run aws-rta scenario reset alb-503 --allow-change
+```
+
 ### 3モデルを各5回比較する
+
+`benchmark` は正常状態から開始し、各試行で障害を自動投入して終了時にリセットします。
 
 ```bash
 uv run aws-rta benchmark \
   --scenario alb-503 \
-  --models ergo,sonnet,haiku \
+  --models ergo,sonnet,opus \
   --runs 5 \
   --seed 42 \
   --allow-change

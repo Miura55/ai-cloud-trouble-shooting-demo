@@ -110,10 +110,14 @@ class ObservedBedrock(BedrockModel):
         budget.calls += 1
         kwargs["cancel_signal"] = budget.cancel_signal
         start = time.monotonic()
+        usage: dict[str, int] | None = None
         async for event in super().stream(*args, **kwargs):
             metadata = event.get("metadata", {})
             if "usage" in metadata:
-                budget.usage.append({
+                if usage is None:
+                    usage = {}
+                    budget.usage.append(usage)
+                usage.update({
                     key: value for key, value in metadata["usage"].items()
                     if isinstance(value, int)
                 })

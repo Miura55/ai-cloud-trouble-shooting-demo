@@ -11,7 +11,7 @@
 | 用途 | 許可する操作 |
 | --- | --- |
 | デプロイ | 対象アカウント・リージョンのCDK bootstrapと、検証スタックのCloudFormation作成・削除 |
-| コントローラー | 対象スタックの `cloudformation:DescribeStacks`、本人確認、対象ALB・TG・ASGのDescribe系、検証ASGの `autoscaling:DetachLoadBalancerTargetGroups` と `autoscaling:AttachLoadBalancerTargetGroups` |
+| コントローラー | 対象スタックの `cloudformation:DescribeStacks`、本人確認、対象ALB・TG・ASGのDescribe系、`infra status` 用の `ec2:DescribeInstances`、検証ASGの `autoscaling:DetachLoadBalancerTargetGroups` と `autoscaling:AttachLoadBalancerTargetGroups` |
 | エージェント | 本人確認、対象ALB、リスナー、ルール、TG、EC2、SG、ASGと活動履歴のDescribe系、`cloudwatch:GetMetricStatistics`、対象ASGの `autoscaling:AttachLoadBalancerTargetGroups` と対象TGの `elasticloadbalancing:RegisterTargets`、選択したBedrockプロファイルでのモデル呼び出し |
 
 Bedrockのストリーミング推論には `bedrock:InvokeModelWithResponseStream` を付与します。非ストリーミングを使う場合は `bedrock:InvokeModel` を付与します。Cross-Regionでは、実行元から利用する推論プロファイルと経路上のモデルリソースに対する許可、およびSCPを確認してください。 [推論プロファイルの前提条件](https://docs.aws.amazon.com/bedrock/latest/userguide/inference-profiles-prereq.html)

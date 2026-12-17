@@ -38,7 +38,7 @@ def models():
 
 
 def test_configuration(models):
-    assert set(models) == {"ergo", "sonnet", "haiku"}
+    assert set(models) == {"ergo", "sonnet", "opus"}
     assert len({m.max_tokens for m in models.values()}) == 1
 
 
@@ -61,6 +61,7 @@ def test_tool_rejects_foreign_resources(session, env, models):
 def test_usage_captured_by_stream_without_an_inference_call(session, monkeypatch):
     async def stream(self, *args, **kwargs):
         yield {"contentBlockDelta": {"delta": {"text": "hello"}}}
+        yield {"metadata": {"usage": {"inputTokens": 2}}}
         yield {"metadata": {"usage": {"inputTokens": 2, "outputTokens": 3, "totalTokens": 5},
                             "metrics": {"latencyMs": 41}}}
 
@@ -70,7 +71,8 @@ def test_usage_captured_by_stream_without_an_inference_call(session, monkeypatch
     monkeypatch.setattr(BedrockModel, "stream", stream)
     budget = Budget(monotonic() + 10, 1, 1, lambda _: None)
     model = ObservedBedrock(budget, model_id="global.amazon.ergo-1.0", boto_session=session)
-    assert len(asyncio.run(read(model))) == 2
+    assert len(asyncio.run(read(model))) == 3
+    assert len(budget.usage) == 1
     assert budget.usage[0]["totalTokens"] == 5
     assert budget.latencies == [41]
     assert budget.first_text_seconds is not None
@@ -114,8 +116,8 @@ def test_confirm_fault_before_agent(env, session, monkeypatch):
 
 def test_baseline_failure_does_not_reset(env, monkeypatch):
     scenario = Alb503(env, None, None)
-    monkeypatch.setattr(scenario, "verify", lambda: {"baseline": False})
-    with pytest.raises(RuntimeError, match="healthy baseline"):
+    monkeypatch.setattr(scenario, "verify", lambda: {"http_200": False, "asg_attached": True, "healthy_target": False})
+    with pytest.raises(RuntimeError, match="healthy baseline.*http_200, healthy_target"):
         bench.run_trial("ergo", None, "alb-503", scenario, None, 1, 1, 1, None, None)
     assert not scenario.mutation_attempted
 
@@ -163,16 +165,27 @@ def test_timeout_timer_and_cleanup(env, models, monkeypatch):
     assert saved == [result] and reset == [True]
 
 
+def test_opus_global_pricing(models):
+    model = models["opus"]
+    assert model.model_id == "global.anthropic.claude-opus-4-6-v1"
+    usage = [{"inputTokens": 1000, "outputTokens": 100,
+              "cacheReadInputTokens": 1000, "cacheWriteInputTokens": 100}]
+    assert bench.estimate_cost(model, usage) == pytest.approx(0.008625)
+
+
 def test_cost_uses_per_request_tiering(models):
-    model = models["haiku"]
+    model = models["opus"].model_copy(update={
+        "long_context_threshold": 100000,
+        "long_context_rates": models["sonnet"].rates,
+    })
     assert bench.estimate_cost(model, [
         {"inputTokens": 100000, "outputTokens": 0},
         {"inputTokens": 200000, "outputTokens": 10},
-    ]) == pytest.approx(0.110025)
+    ]) == pytest.approx(1.10015)
 
 
 def test_shuffle_is_seeded():
-    keys = ["ergo", "sonnet", "haiku"]
+    keys = ["ergo", "sonnet", "opus"]
     first = list(bench.schedule(keys, 5, 42, True))
     assert first == list(bench.schedule(keys, 5, 42, True))
     assert sorted(first) == sorted(keys * 5)
@@ -206,12 +219,14 @@ def test_documented_model_options_are_accepted(monkeypatch):
     from aws_rta import cli
 
     invocations = []
-    monkeypatch.setattr(cli, "execute", lambda *args: invocations.append(args))
+    monkeypatch.setattr(cli, "execute", lambda *args, manual_fault=False: invocations.append((*args, manual_fault)))
     runner = CliRunner()
     assert runner.invoke(app, ["run", "--scenario", "alb-503", "--model", "ergo"]).exit_code == 0
     assert runner.invoke(app, ["benchmark", "--scenario", "alb-503",
                                "--models", "ergo,sonnet", "--runs", "5", "--seed", "42"]).exit_code == 0
     assert invocations[0][:2] == ("alb-503", ["ergo"])
+    assert invocations[0][-1] is True
+    assert invocations[1][-1] is False
     assert invocations[1][:4] == ("alb-503", ["ergo", "sonnet"], 5, 42)
 
 
@@ -223,6 +238,7 @@ def test_lock_contention(env):
 @pytest.mark.parametrize("override", [None, "work", "agent"])
 def test_agent_profile(monkeypatch, env, override):
     from unittest.mock import Mock
+
     from aws_rta import cli
 
     monkeypatch.setenv("AWS_PROFILE", "work")
@@ -241,3 +257,201 @@ def test_agent_profile(monkeypatch, env, override):
                     Path("config/models.yaml"), None, True)
     factory.assert_any_call(profile_name=override)
     factory.assert_called_with(profile_name=override, region_name=env.region)
+
+
+@pytest.mark.parametrize("host, error", [
+    ("Demo-ALB.example.com", None),
+    ("other.example.com", "does not match"),
+    ("user@demo-alb.example.com", "Invalid ALB endpoint"),
+    ("demo-alb.example.com:8080", "Invalid ALB endpoint"),
+])
+def test_alb_dns_validation(env, host, error):
+    from unittest.mock import Mock
+
+    client = Mock()
+    client.get_caller_identity.return_value = {"Account": env.account}
+    arn = f"arn:aws:elasticloadbalancing:{env.region}:{env.account}:"
+    outputs = {"AlbArn": arn + "alb", "TargetGroupArn": arn + "tg", "ListenerArn": arn + "listener",
+                   "AlbEndpoint": f"http://{host}", "AsgName": "asg", "AlbSecurityGroupId": "sg-1",
+                   "Ec2SecurityGroupId": "sg-2"}
+    client.describe_stacks.return_value = {"Stacks": [{
+        "Tags": [{"Key": "Project", "Value": "aws-incident-response-rta"}],
+        "Outputs": [{"OutputKey": k, "OutputValue": v} for k, v in outputs.items()],
+    }]}
+    client.describe_load_balancers.return_value = {"LoadBalancers": [{"DNSName": "Demo-Alb.example.com"}]}
+    args = (Mock(client=Mock(return_value=client)), env.account, env.region, env.stack)
+    if error:
+        with pytest.raises(ValueError, match=error):
+            Environment.load(*args)
+    else:
+        assert Environment.load(*args).endpoint == outputs["AlbEndpoint"]
+
+
+def test_models_config_from_another_directory(tmp_path, monkeypatch):
+    source = Path("config/models.yaml").read_text()
+    monkeypatch.chdir(tmp_path)
+    runner = CliRunner()
+    result = runner.invoke(app, ["models", "list"])
+    assert result.exit_code == 0
+    assert "ergo:" in result.output
+
+    Path("custom.yaml").write_text(source.replace("ergo:", "custom:", 1))
+    result = runner.invoke(app, ["models", "list", "--config", "custom.yaml"])
+    assert result.exit_code == 0
+    assert "custom:" in result.output
+
+
+@pytest.mark.parametrize("targets,status,expected", [
+    ([], 503, True), ([], None, False), ([], 500, False), (["target"], 503, False),
+])
+def test_existing_fault(env, monkeypatch, targets, status, expected):
+    scenario = Alb503(env, None, None)
+    monkeypatch.setattr(scenario, "_group", lambda: {"TargetGroupARNs": targets})
+    monkeypatch.setattr(Environment, "probe", lambda _: (status, None))
+    assert scenario.existing_fault() is expected
+
+
+@pytest.mark.parametrize("reuse", [True, False])
+def test_manual_fault_ownership(monkeypatch, reuse):
+    from unittest.mock import Mock
+
+    scenario = Mock(mutation_attempted=False)
+    scenario.existing_fault.return_value = True
+    scenario.inject.side_effect = RuntimeError("baseline")
+    monkeypatch.setattr(bench, "make_agent", Mock(side_effect=RuntimeError("agent started")))
+    with pytest.raises(RuntimeError, match="agent started" if reuse else "baseline"):
+        bench.run_trial("ergo", None, "alb-503", scenario, None, 1, 1, 1,
+                        Mock(), Mock(), manual_fault=reuse)
+    assert scenario.inject.called is not reuse
+    scenario.reset.assert_not_called()
+
+
+def test_manual_run_never_injects_on_healthy_environment(monkeypatch):
+    from unittest.mock import Mock
+
+    scenario = Mock()
+    scenario.existing_fault.return_value = False
+    agent = Mock()
+    monkeypatch.setattr(bench, "make_agent", agent)
+    with pytest.raises(bench.ManualFaultRequired, match="scenario inject alb-503"):
+        bench.run_trial("ergo", None, "alb-503", scenario, None, 1, 1, 1,
+                        Mock(), Mock(), manual_fault=True)
+    scenario.inject.assert_not_called()
+    scenario.reset.assert_not_called()
+    agent.assert_not_called()
+
+
+def test_cost_display_and_partial_usage(models):
+    from aws_rta.cli import format_cost
+
+    usage = [{"inputTokens": 1000, "outputTokens": 100, "cacheReadInputTokens": 1000,
+              "cacheWriteInputTokens": 100}]
+    model = models["ergo"]
+    full = bench.cost_summary(model, usage, 1)
+    assert format_cost(full) == "Est. USD 0.001455"
+    for items in (usage, [*usage, {"totalTokens": 42}]):
+        partial = bench.cost_summary(model, items, 2)
+        assert partial["estimated_cost_usd"] is None
+        assert not partial["usage_complete"]
+        assert format_cost(dict(partial, llm_calls=2)) == "Partial USD 0.001455 (1/2 calls)"
+    assert format_cost(bench.cost_summary(model, [], 1)) == "USD N/A"
+
+
+@pytest.mark.parametrize("alias", ["sonnet", "sonnet "])
+def test_sonnet_run_passes_model_validation(monkeypatch, alias):
+    from aws_rta import cli
+
+    def stop_before_aws(name):
+        raise RuntimeError("reached environment lookup")
+
+    monkeypatch.setattr(cli, "environment", stop_before_aws)
+    result = CliRunner().invoke(app, [
+        "run", "--scenario", "alb-503", "--model", alias, "--allow-change",
+    ])
+    assert str(result.exception) == "reached environment lookup"
+
+
+def test_unknown_alias_reports_config_and_choices():
+    result = CliRunner().invoke(app, [
+        "run", "--scenario", "alb-503", "--model", "sonet", "--allow-change",
+    ], terminal_width=240)
+    assert result.exit_code == 2
+    for text in ("sonet", "sonnet", "models.yaml"):
+        assert text in result.output
+
+
+def test_bedrock_denial_details_only_in_live_result(models, monkeypatch):
+    from unittest.mock import Mock
+
+    from botocore.exceptions import ClientError
+
+    denied = ClientError({"Error": {"Code": "AccessDeniedException",
+                                    "Message": "Denied for example account"}}, "ConverseStream")
+    scenario = Mock(interval=0.01, mutation_attempted=False)
+    scenario.verify.return_value = {"http_200": False}
+    monkeypatch.setattr(bench, "make_agent", lambda *args: Mock(side_effect=denied))
+    saved = []
+    row = bench.run_trial("sonnet", models["sonnet"], "alb-503", scenario, None,
+                          1, 1, 1, Mock(), saved.append, manual_fault=True)
+    assert row["aws_error_message"] == "Denied for example account"
+    assert saved[0]["agent_error"] == "AccessDeniedException"
+    assert "aws_error_message" not in saved[0]
+
+
+def test_sonnet_global_pricing(models):
+    model = models["sonnet"]
+    assert model.model_id == "global.anthropic.claude-sonnet-4-6"
+    usage = [{"inputTokens": 1000, "outputTokens": 100,
+              "cacheReadInputTokens": 1000, "cacheWriteInputTokens": 100}]
+    assert bench.estimate_cost(model, usage) == pytest.approx(0.005175)
+
+
+def test_recovery_with_extra_registration_counts_as_success(models, monkeypatch):
+    from unittest.mock import Mock
+
+    scenario = Mock(interval=0.01, mutation_attempted=False)
+    scenario.verify.return_value = dict.fromkeys(
+        ["http_200", "expected_response", "asg_attached", "healthy_target", "expected_topology"], True
+    )
+
+    def make(model, session, env, budget):
+        def invoke(prompt):
+            budget.changes.extend([{"operation": "attach"}, {"operation": "register"}])
+        return invoke
+
+    monkeypatch.setattr(bench, "make_agent", make)
+    saved = []
+    row = bench.run_trial("sonnet", models["sonnet"], "alb-503", scenario, None,
+                          1, 1, 2, Mock(), saved.append, manual_fault=True)
+    assert row["success"] and row["recovery_time_seconds"] is not None
+    assert row["no_unnecessary_changes"] is False
+    assert len(row["validation_result"]) == 5
+    assert summarize(saved)["sonnet"]["success_rate"] == 1
+
+
+@pytest.mark.parametrize("attached,code", [(True, 200), (False, 503), (False, None)])
+def test_infra_status(env, monkeypatch, attached, code):
+    from unittest.mock import Mock
+
+    from aws_rta import cli
+
+    env = replace(env, target="arn:example:targetgroup/demo/id", alb_state="active")
+    client = Mock()
+    client.describe_auto_scaling_groups.return_value = {"AutoScalingGroups": [{
+        "Instances": [{"InstanceId": "i-demo"}], "DesiredCapacity": 1,
+        "TargetGroupARNs": [env.target] if attached else [],
+    }]}
+    client.describe_instances.return_value = {"Reservations": [{"Instances": [
+        {"InstanceId": "i-demo", "State": {"Name": "running"}},
+    ]}]}
+    client.describe_target_health.return_value = {"TargetHealthDescriptions": [
+        {"Target": {"Id": "i-demo"}, "TargetHealth": {"State": "healthy"}},
+    ] if attached else []}
+    monkeypatch.setattr(cli, "load_stack", lambda: (env, Mock(client=Mock(return_value=client))))
+    monkeypatch.setattr(Environment, "probe", lambda _: (code, None))
+    result = CliRunner().invoke(app, ["infra", "status"])
+    assert result.exit_code == 0, result.output
+    for value in ("active", "running", "attached" if attached else "detached",
+                  str(code) if code else "unreachable", f"{int(attached)} healthy"):
+        assert value in result.output
+    client.describe_instances.assert_called_once_with(InstanceIds=["i-demo"])
