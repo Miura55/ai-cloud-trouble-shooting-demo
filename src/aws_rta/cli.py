@@ -43,7 +43,7 @@ def environment(scenario_name):
     if scenario_name not in SCENARIOS:
         raise typer.BadParameter(f"Unknown scenario {scenario_name}")
     account = os.environ.get("AWS_RTA_ACCOUNT_ID", "")
-    region = os.environ.get("AWS_RTA_REGION", "us-east-1")
+    region = os.environ.get("AWS_RTA_REGION", "ap-northeast-1")
     stack = os.environ.get("AWS_RTA_STACK", "AwsIncidentRta")
     session = boto3.Session()
     env = Environment.load(session, account, region, stack)

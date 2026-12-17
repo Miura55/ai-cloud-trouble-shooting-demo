@@ -8,7 +8,7 @@ AlbStack(
     app, "AwsIncidentRta",
     env=Environment(
         account=os.getenv("CDK_DEFAULT_ACCOUNT"),
-        region=os.getenv("AWS_RTA_REGION", "us-east-1"),
+        region=os.getenv("AWS_RTA_REGION", "ap-northeast-1"),
     ),
     instance_type=app.node.try_get_context("instanceType") or "t3.micro",
 )

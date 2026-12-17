@@ -23,12 +23,12 @@ from aws_rta.scenarios import EXPECTED, Alb503
 @pytest.fixture
 def session():
     return boto3.Session(aws_access_key_id="offline", aws_secret_access_key="offline",
-                         region_name="us-east-1")
+                         region_name="ap-northeast-1")
 
 
 @pytest.fixture
 def env():
-    return Environment("123456789012", "us-east-1", "demo", "alb",
+    return Environment("123456789012", "ap-northeast-1", "demo", "alb",
                        "http://example.test", "asg", "target", "listener", ("sg-1", "sg-2"))
 
 
@@ -82,7 +82,7 @@ def test_sts_rejects_other_account(session, monkeypatch):
         stub.add_response("get_caller_identity", {"Account": "123456789012"})
         monkeypatch.setattr(session, "client", lambda *a, **kw: sts)
         with pytest.raises(ValueError, match="mismatch"):
-            Environment.load(session, "999999999999", "us-east-1", "demo")
+            Environment.load(session, "999999999999", "ap-northeast-1", "demo")
         stub.assert_no_pending_responses()
 
 

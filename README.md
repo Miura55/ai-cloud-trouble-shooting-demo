@@ -41,7 +41,7 @@ uv run mypy src infra
 export AWS_PROFILE='rta-controller'
 export AWS_RTA_AGENT_PROFILE='rta-agent'
 export AWS_RTA_ACCOUNT_ID='<検証アカウントの12桁ID>'
-export AWS_RTA_REGION='us-east-1'
+export AWS_RTA_REGION='ap-northeast-1'
 export AWS_RTA_STACK='AwsIncidentRta'
 
 (
