@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="ja">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>AWS 障害対応ベンチマーク</title>
+    <link rel="stylesheet" href="/style.css">
+    <script src="/app.js" defer></script>
+</head>
+<body>
+    <header class="topbar">
+        <div class="shell"><span class="status-icon" aria-hidden="true"></span>AWS 障害対応ベンチマーク</div>
+    </header>
+    <main class="shell">
+        <section class="overview" aria-labelledby="scenario">
+            <div>
+                <p class="scenario-label">復旧シナリオ</p>
+                <h1 id="scenario">ALB HTTP 503</h1>
+                <p>複数のモデルで同じ障害からの復旧を計測します。</p>
+            </div>
+            <div class="run-state">
+                <span id="job-status" role="status">接続中</span>
+                <span id="counts"></span>
+            </div>
+        </section>
+
+        <section id="config" class="config" hidden>
+            <fieldset>
+                <legend>比較するモデル</legend>
+                <div id="models" class="choices"></div>
+            </fieldset>
+            <div class="actions">
+                <p id="run-count"></p>
+                <button id="start" data-testid="benchmark-start-button" type="button">ベンチマークを開始</button>
+            </div>
+        </section>
+
+        <p id="connection-error" class="alert" role="status" hidden></p>
+        <p id="action-error" class="alert" role="alert" hidden></p>
+
+        <section id="execution" aria-labelledby="run-title" hidden>
+            <div class="section-head">
+                <h2 id="run-title" tabindex="-1">実行状況</h2>
+                <div class="section-actions">
+                    <button id="resume" data-testid="benchmark-resume-button" type="button" hidden>未完了の試行を再開</button>
+                    <button id="reset" data-testid="benchmark-reset-button" type="button" hidden>結果をリセット</button>
+                </div>
+            </div>
+            <p id="job-error" class="alert" role="status" hidden></p>
+            <div class="lanes" id="lanes"></div>
+            <p id="results-caption" class="caption" hidden>復旧時間は成功した試行の中央値です。推定推論料金は試行あたりの平均で、全試行分の推論単価と使用量が揃った場合に表示します。</p>
+        </section>
+    </main>
+</body>
+</html>

@@ -1,4 +1,5 @@
 import json
+import math
 import os
 import secrets
 import time
@@ -38,7 +39,8 @@ PROJECT_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_CONFIG = PROJECT_ROOT / "config/models.yaml"
 if not DEFAULT_CONFIG.is_file():
     DEFAULT_CONFIG = Path("config/models.yaml")
-DEFAULT_OUTPUT = Path("results/benchmark.json")
+RESULTS_DIR = PROJECT_ROOT / "results"
+DEFAULT_OUTPUT = RESULTS_DIR / "benchmark.json"
 
 
 @models_app.command("list")
@@ -334,8 +336,35 @@ def benchmark(scenario: Annotated[str, typer.Option()], models: Annotated[str, t
 
 
 @app.command()
+def web(
+    stack: Annotated[list[str], typer.Option(help="モデルと検証スタックの割当（MODEL=STACK）")],
+    runs: Annotated[int, typer.Option(min=1)] = 1,
+    timeout: Annotated[float, typer.Option(min=1)] = 120,
+    max_calls: Annotated[int, typer.Option(min=1)] = 20,
+    max_tools: Annotated[int, typer.Option(min=1)] = 40,
+    config: Path = DEFAULT_CONFIG,
+    state_file: Path = RESULTS_DIR / "web-benchmark.json",
+    port: Annotated[int, typer.Option(min=1, max=65535)] = 8000,
+):
+    """ローカルブラウザでモデル別のベンチマークを並列実行する。"""
+    from .web import parse_stacks, serve
+    from .web_benchmark import BenchmarkConflict, BenchmarkSettings
+
+    try:
+        if not math.isfinite(timeout):
+            raise ValueError("制限時間に有限の秒数を指定してください。")
+        models = load_models(config)
+        stacks = parse_stacks(stack, models)
+        settings = BenchmarkSettings(stacks, models, runs, timeout, max_calls, max_tools)
+        serve(settings, state_file, port, typer.echo)
+    except (BenchmarkConflict, OSError, ValueError) as error:
+        typer.echo(str(error), err=True)
+        raise typer.Exit(1) from error
+
+
+@app.command()
 def report(input: Path = DEFAULT_OUTPUT, format: str = "table",
-           output: Path = Path("results/charts")):
+           output: Path = RESULTS_DIR / "charts"):
     runs = json.loads(input.read_text(encoding="utf-8"))
     if format == "table":
         console.print(table(runs))

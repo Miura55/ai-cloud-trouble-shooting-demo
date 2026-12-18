@@ -82,6 +82,29 @@ cd ..
 
 デプロイ資格情報とランタイム権限の分け方は [IAMと構成](docs/architecture.md) を参照してください。
 
+### ブラウザデモ用の3スタックをまとめてデプロイする
+
+CDKセットアップ済みの環境で、Node.js 24を使い、リポジトリのルートから次の1コマンドを実行します。
+
+```bash
+(cd infra && npx --yes aws-cdk@2.1151.0 deploy --all --profile "$AWS_PROFILE" -c benchmark=true)
+```
+
+`benchmark=true` を指定すると、Ergo、Sonnet、Opusにそれぞれ専用の検証スタックが作られます。デプロイ後、同じAWSプロファイルとリージョンでブラウザ版を起動します。
+
+```bash
+uv run --locked aws-rta web \
+  --stack ergo=AwsIncidentRtaErgo \
+  --stack sonnet=AwsIncidentRtaSonnet \
+  --stack opus=AwsIncidentRtaOpus
+```
+
+`http://127.0.0.1:8000` を開きます。前回と同じスタック名で中断した実行を引き継ぐ場合は、起動時に前回の状態ファイルを `--state-file` で指定し、画面で再開します。
+
+Web UI の状態は、起動ディレクトリにかかわらずプロジェクト直下の `results/web-benchmark.json` に保存されます。CLI のベンチマーク結果とグラフも、既定では同じ `results/` 内に保存されます。保存先は `--state-file` または `--output` で変更できます。
+
+画面の「結果をリセット」で保存済みの結果と再開情報を削除できます。実行中はリセットできません。検証環境は変更されないため、中断した実行を削除する場合は必要に応じて環境の状態を確認してください。
+
 ## 障害シナリオと比較
 
 ### インフラの状態を一覧で確認する
