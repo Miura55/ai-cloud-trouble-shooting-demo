@@ -29,11 +29,10 @@ class Environment:
     alb_state: str = "unknown"
 
     @classmethod
-    def load(cls, session: boto3.Session, account: str, region: str, stack: str):
-        if len(account) != 12 or not account.isascii() or not account.isdecimal():
-            raise ValueError("Explicit 12-digit AWS account is required")
+    def load(cls, session: boto3.Session, expected_account: str | None, region: str, stack: str):
         identity = session.client("sts", region_name=region, config=CLIENT_CONFIG).get_caller_identity()
-        if identity["Account"] != account:
+        account = identity["Account"]
+        if expected_account is not None and account != expected_account:
             raise ValueError("AWS account mismatch")
         cf = session.client("cloudformation", region_name=region, config=CLIENT_CONFIG)
         data, = cf.describe_stacks(StackName=stack)["Stacks"]

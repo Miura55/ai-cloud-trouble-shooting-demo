@@ -66,14 +66,65 @@ class Alb503:
         self.asg.detach_load_balancer_target_groups(
             AutoScalingGroupName=self.env.asg, TargetGroupARNs=[self.env.target]
         )
-        self._wait(lambda: self.env.probe()[0] == 503)
+        # A previous repair may have registered a target directly. Give ASG
+        # time to deregister it before cleaning up any remaining live targets.
+        cleanup_after = time.monotonic() + 15
+        cleaned = False
+        last_state = ""
+
+        def fault_ready():
+            nonlocal cleaned, last_state
+            group = self._group()
+            detached = not group["TargetGroupARNs"]
+            status, _ = self.env.probe()
+            last_state = f"ASG detached={detached}, HTTP={status or 'unreachable'}"
+            if detached and status == 503:
+                return True
+            if detached and status == 200 and time.monotonic() >= cleanup_after:
+                targets = self.elb.describe_target_health(
+                    TargetGroupArn=self.env.target
+                )["TargetHealthDescriptions"]
+                instances = {i["InstanceId"] for i in group["Instances"]}
+                last_state += f", targets={[t['TargetHealth']['State'] for t in targets]}"
+                if any(t["Target"]["Id"] not in instances for t in targets):
+                    raise RuntimeError("Unexpected target outside the validation ASG. Aborting injection.")
+                live = [t["Target"] for t in targets if t["TargetHealth"]["State"] == "healthy"]
+                if live and not cleaned:
+                    self.elb.deregister_targets(TargetGroupArn=self.env.target, Targets=live)
+                    cleaned = True
+            return False
+
+        try:
+            self._wait(fault_ready)
+        except TimeoutError as error:
+            raise TimeoutError(
+                f"障害投入後 {self.timeout} 秒以内に HTTP 503 と ASG の切り離しを確認できませんでした。"
+                f" 最終観測: {last_state}。uv run aws-rta infra status で確認してください。"
+            ) from error
 
     def reset(self) -> None:
-        if self.env.target not in self._group()["TargetGroupARNs"]:
-            self.asg.attach_load_balancer_target_groups(
-                AutoScalingGroupName=self.env.asg, TargetGroupARNs=[self.env.target]
-            )
-        self._wait(lambda: all(self.verify().values()))
+        attached = False
+        checks: dict[str, bool] = {}
+
+        def restored():
+            nonlocal attached, checks
+            checks = self.verify()
+            # A pending detach can become visible after reset has started.
+            if not checks["asg_attached"] and not attached:
+                self.asg.attach_load_balancer_target_groups(
+                    AutoScalingGroupName=self.env.asg, TargetGroupARNs=[self.env.target]
+                )
+                attached = True
+            return all(checks.values())
+
+        try:
+            self._wait(restored)
+        except TimeoutError as error:
+            failed = ", ".join(key for key, ok in checks.items() if not ok)
+            raise TimeoutError(
+                f"リセットが {self.timeout} 秒以内に完了しませんでした。未復旧項目: {failed}。"
+                "uv run aws-rta infra status で状態を確認してください。"
+            ) from error
         self.mutation_attempted = False
 
     def prompt(self) -> str:

@@ -109,6 +109,7 @@ def test_confirm_fault_before_agent(env, session, monkeypatch):
         monkeypatch.setattr(Environment, "probe", lambda _: (503, None))
         scenario = Alb503(env, asg, None)
         monkeypatch.setattr(scenario, "verify", lambda: {"healthy": True})
+        monkeypatch.setattr(scenario, "_group", lambda: {"TargetGroupARNs": []})
         scenario.inject()
         assert scenario.mutation_attempted
         stub.assert_no_pending_responses()
@@ -219,7 +220,7 @@ def test_documented_model_options_are_accepted(monkeypatch):
     from aws_rta import cli
 
     invocations = []
-    monkeypatch.setattr(cli, "execute", lambda *args, manual_fault=False: invocations.append((*args, manual_fault)))
+    monkeypatch.setattr(cli, "execute", lambda *args, manual_fault=False, resume=False: invocations.append((*args, manual_fault)))
     runner = CliRunner()
     assert runner.invoke(app, ["run", "--scenario", "alb-503", "--model", "ergo"]).exit_code == 0
     assert runner.invoke(app, ["benchmark", "--scenario", "alb-503",
@@ -254,7 +255,7 @@ def test_agent_profile(monkeypatch, env, override):
     monkeypatch.setattr(cli, "run_trial", Mock(side_effect=RuntimeError("trial reached")))
     with pytest.raises(RuntimeError, match="trial reached"):
         cli.execute("demo", ["ergo"], 1, None, False, 120, 20, 40,
-                    Path("config/models.yaml"), None, True)
+                    Path("config/models.yaml"), None, True, manual_fault=True)
     factory.assert_any_call(profile_name=override)
     factory.assert_called_with(profile_name=override, region_name=env.region)
 
@@ -279,12 +280,17 @@ def test_alb_dns_validation(env, host, error):
         "Outputs": [{"OutputKey": k, "OutputValue": v} for k, v in outputs.items()],
     }]}
     client.describe_load_balancers.return_value = {"LoadBalancers": [{"DNSName": "Demo-Alb.example.com"}]}
-    args = (Mock(client=Mock(return_value=client)), env.account, env.region, env.stack)
+    args = (Mock(client=Mock(return_value=client)), None, env.region, env.stack)
     if error:
         with pytest.raises(ValueError, match=error):
             Environment.load(*args)
     else:
-        assert Environment.load(*args).endpoint == outputs["AlbEndpoint"]
+        loaded = Environment.load(*args)
+        assert loaded.account == env.account
+        assert loaded.endpoint == outputs["AlbEndpoint"]
+        client.get_caller_identity.return_value = {"Account": "999999999999"}
+        with pytest.raises(ValueError, match="Stack output ARN"):
+            Environment.load(*args)
 
 
 def test_models_config_from_another_directory(tmp_path, monkeypatch):
@@ -455,3 +461,149 @@ def test_infra_status(env, monkeypatch, attached, code):
                   str(code) if code else "unreachable", f"{int(attached)} healthy"):
         assert value in result.output
     client.describe_instances.assert_called_once_with(InstanceIds=["i-demo"])
+
+
+@pytest.mark.parametrize("existing,answers,trials,injections,resets", [
+    (False, "y\ny\ny\ny\n", 2, 2, 2),
+    (True, "y\ny\ny\n", 2, 1, 2),
+    (False, "\n", 0, 0, 0),
+    (False, "y\nn\n", 0, 1, 1),
+    (True, "n\n", 0, 0, 0),
+    (False, "y\ny\nn\n", 1, 1, 1),
+])
+def test_benchmark_pause(env, monkeypatch, existing, answers, trials, injections, resets):
+    from unittest.mock import Mock
+
+    from aws_rta import cli
+
+    scenario = Mock(mutation_attempted=False)
+    scenario.env = env
+    scenario.existing_fault.return_value = existing
+    monkeypatch.setattr(Environment, "probe", lambda _: (
+        (503, None) if scenario.existing_fault.return_value else (200, EXPECTED)
+    ))
+
+    def inject():
+        scenario.mutation_attempted = True
+        scenario.existing_fault.return_value = True
+
+    def reset():
+        scenario.mutation_attempted = False
+        scenario.existing_fault.return_value = False
+
+    scenario.inject.side_effect = inject
+    scenario.reset.side_effect = reset
+    monkeypatch.setattr(cli, "environment", lambda _: (env, scenario))
+    session = Mock()
+    session.client.return_value.get_caller_identity.return_value = {"Account": env.account}
+    monkeypatch.setattr(cli.boto3, "Session", Mock(return_value=session))
+    trial = Mock(return_value={"success": True, "recovery_time_seconds": 1,
+                               "total_time_seconds": 2, "total_tokens": 42,
+                               "estimated_cost_usd": 0.01, "tool_calls": 1})
+    monkeypatch.setattr(cli, "run_trial", trial)
+    result = CliRunner().invoke(app, ["benchmark", "--scenario", "alb-503",
+                                     "--models", "ergo,sonnet", "--allow-change"], input=answers)
+    assert result.exit_code == (0 if trials == 2 else 1), result.output
+    assert f"GET {env.endpoint}" in result.output
+    assert result.output.count("リセット前") == trials
+    assert trial.call_count == trials
+    assert all(call.kwargs["manual_fault"] for call in trial.call_args_list)
+    assert scenario.inject.call_count == injections
+    assert scenario.reset.call_count == resets
+    if existing or injections:
+        assert "HTTP 503" in result.output
+
+
+@pytest.mark.parametrize("case", ["remaining", "draining", "foreign", "unreachable", "attached"])
+def test_repeat_injection(env, monkeypatch, case):
+    from unittest.mock import Mock
+
+    from aws_rta import scenarios
+
+    asg, elb = Mock(), Mock()
+    scenario = Alb503(env, asg, elb, timeout=30)
+    monkeypatch.setattr(scenario, "verify", lambda: {"healthy": True})
+    monkeypatch.setattr(scenario, "_group", lambda: {
+        "TargetGroupARNs": [env.target] if case == "attached" else [],
+        "Instances": [{"InstanceId": "i-demo"}],
+    })
+    clock = iter(range(0, 60, 5))
+    monkeypatch.setattr(scenarios, "time", SimpleNamespace(monotonic=lambda: next(clock), sleep=lambda _: None))
+    target = {"Id": "other" if case == "foreign" else "i-demo", "Port": 8080}
+    elb.describe_target_health.return_value = {"TargetHealthDescriptions": [{
+        "Target": target, "TargetHealth": {"State": "draining" if case == "draining" else "healthy"},
+    }]}
+    def probe(_):
+        if case == "unreachable":
+            return None, None
+        return (503, None) if elb.deregister_targets.called else (200, EXPECTED)
+
+    monkeypatch.setattr(Environment, "probe", probe)
+    if case == "remaining":
+        scenario.inject()
+        elb.deregister_targets.assert_called_once_with(TargetGroupArn=env.target, Targets=[target])
+    else:
+        exception = RuntimeError if case == "foreign" else TimeoutError
+        with pytest.raises(exception, match="outside|最終観測"):
+            scenario.inject()
+        elb.deregister_targets.assert_not_called()
+
+
+@pytest.mark.parametrize("status,body,code,message", [
+    (200, EXPECTED, 0, "AWS RTA Challenge Completed"),
+    (503, None, 1, "HTTP 503"),
+    (200, {}, 1, "期待値と一致しません"),
+    (None, None, 1, "HTTP 応答なし"),
+])
+def test_infra_probe(env, monkeypatch, status, body, code, message):
+    from aws_rta import cli
+
+    monkeypatch.setattr(cli, "load_stack", lambda: (env, None))
+    monkeypatch.setattr(Environment, "probe", lambda _: (status, body))
+    result = CliRunner().invoke(app, ["infra", "probe"])
+    assert result.exit_code == code
+    assert f"GET {env.endpoint}" in result.output
+    assert message in result.output
+
+
+def test_reset_checks_late_detach_and_reports_missing_health(env, monkeypatch):
+    from unittest.mock import Mock
+
+    scenario = Alb503(env, Mock(), None, interval=0)
+    monkeypatch.setattr(scenario, "verify", Mock(side_effect=[
+        {"asg_attached": True, "http_200": False},
+        {"asg_attached": False, "http_200": False},
+        {"asg_attached": True, "http_200": True},
+    ]))
+    scenario.reset()
+    scenario.asg.attach_load_balancer_target_groups.assert_called_once()
+    scenario.timeout = 0
+    monkeypatch.setattr(scenario, "verify", lambda: {"asg_attached": True, "healthy_target": False})
+    with pytest.raises(TimeoutError, match="リセット.*healthy_target"):
+        scenario.reset()
+
+
+def test_resume_skips_saved_trials_and_rejects_mismatch(env, models, monkeypatch, tmp_path):
+    from unittest.mock import Mock
+
+    from aws_rta import cli
+
+    session = Mock()
+    session.client.return_value.get_caller_identity.return_value = {"Account": env.account}
+    monkeypatch.setattr(cli.boto3, "Session", Mock(return_value=session))
+    monkeypatch.setattr(cli, "environment", lambda _: (env, Mock()))
+    output = tmp_path / "saved.json"
+    saved = [{"scenario": "alb-503", "model": "ergo", "model_settings": models["ergo"].model_dump(),
+              "limits": {"timeout_seconds": 120, "model_calls": 20, "tool_calls": 40},
+              "schedule": {"trial_index": 1, "repetitions": 1, "seed": 42, "shuffle": False,
+                           "model_aliases": ["ergo", "opus"]}}]
+    output.write_text(json.dumps(saved))
+    args = ["benchmark", "--resume", "--allow-change", "--scenario", "alb-503", "--models",
+            "ergo,opus", "--no-shuffle", "--output", str(output)]
+    runner = CliRunner()
+    assert runner.invoke(app, args + ["--seed", "43"]).exit_code == 2
+    monkeypatch.setattr(cli, "benchmark_fault", Mock(side_effect=RuntimeError("stop")))
+    result = runner.invoke(app, args)
+    assert str(result.exception) == "stop"
+    assert cli.benchmark_fault.call_args.args[1] == "試行 2/2  Claude Opus 4.6"
+    assert json.loads(output.read_text()) == saved

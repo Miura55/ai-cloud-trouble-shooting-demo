@@ -41,9 +41,10 @@ uv run mypy src infra
 
 ```bash
 export AWS_PROFILE='my-work-profile'
-export AWS_ACCOUNT_ID='<検証アカウントの12桁ID>'
 export AWS_REGION='ap-northeast-1'
 ```
+
+`aws-rta` は実行時の認証情報から STS でアカウント ID を取得します。プロファイルを切り替えると対象アカウントも変わります。操作先を固定したい場合は、任意で `AWS_ACCOUNT_ID` を設定できます。設定値と STS の応答が異なる場合、`aws-rta` は処理を中止します。この照合は CDK コマンドには適用されません。
 
 ### 2. CloudFormation テンプレートを確認する
 
@@ -59,8 +60,7 @@ cdk synth --profile "$AWS_PROFILE"
 対象のアカウントとリージョンで `cdk bootstrap` を実行済みなら、手順4に進んでください。
 
 ```bash
-cdk bootstrap "aws://${AWS_ACCOUNT_ID}/${AWS_REGION}" \
-  --profile "$AWS_PROFILE"
+cdk bootstrap --profile "$AWS_PROFILE"
 ```
 
 ### 4. スタックをデプロイする
@@ -93,6 +93,22 @@ uv run aws-rta infra status
 検証スタックの ALB、ASG の現在台数と希望台数、EC2、ターゲットグループ（TG）との紐付け、ターゲットごとの状態、HTTP 応答を表示します。障害投入前後や復旧後に繰り返し実行できます。AWS リソースの変更や Bedrock の呼び出しは行いません。
 
 障害時は ALB が `active`、EC2 が `running` でも、`ASG → TG` が `detached` になり、HTTP 503 が返ります。`unreachable` は HTTP 応答を取得できなかったことを示します。
+
+### ALB に直接アクセスする
+
+```bash
+uv run aws-rta infra probe
+```
+
+CloudFormation の出力 `AlbEndpoint` を ALB の DNS 名と照合し、実行端末からその URL に HTTP GET を送ります。正常時は次のように表示されます。
+
+```text
+GET http://example.ap-northeast-1.elb.amazonaws.com
+HTTP 200
+{"status": "ok", "message": "AWS RTA Challenge Completed"}
+```
+
+HTTP 200 で本文も一致すれば終了コードは 0 です。HTTP 503、接続失敗、本文不一致などは終了コード 1 です。ベンチマークの説明中にも別の端末で確認できます。
 
 ### 正常状態を確認する
 
@@ -173,7 +189,7 @@ uv run aws-rta scenario reset alb-503 --allow-change
 
 ### 3モデルを各5回比較する
 
-`benchmark` は正常状態から開始し、各試行で障害を自動投入して終了時にリセットします。
+各試行の開始時、障害投入後、調査終了時（リセット前）に ALB の URL と実際の GET 結果を表示します。障害を手動投入し、観客に障害を説明してから AI の調査を開始します。最初の障害はあらかじめ `scenario inject` で投入しておいても構いません。
 
 ```bash
 uv run aws-rta benchmark \
@@ -181,6 +197,28 @@ uv run aws-rta benchmark \
   --models ergo,sonnet,opus \
   --runs 5 \
   --seed 42 \
+  --allow-change
+```
+
+1. 試行番号とモデル名を確認します。正常時は障害投入の質問に `y` と入力します。すでに ASG の切り離しと HTTP 503 が確認できた場合は、投入を省略します。
+2. 画面に HTTP 503 と切り離し状態が表示されたら、ここで障害を説明します。待っている間はモデルを呼び出さず、復旧時間も計測しません。
+3. 調査開始の質問に `y` と入力すると、障害を再確認して計測を始めます。試行後は自動でリセットし、次のモデルの投入確認で止まります。
+
+どちらの質問でも Enter のみ、または `n` で中止します。開始前に中止すると、このコマンドで投入した障害はリセットし、事前に投入した障害はそのまま残します。
+
+障害投入時に ASG を切り離してから15秒以上経っても HTTP 200 が続く場合は、検証用ターゲットグループに残った正常な ASG インスタンスの登録を解除します。この処理には `elasticloadbalancing:DeregisterTargets` が必要です。HTTP 503 を確認できない場合は計測を開始せず、リセットを試みます。
+
+### 中断したベンチマークを再開する
+
+同じ検証スタックで、元のコマンドに `--resume` を追加します。保存済みの試行は成功・失敗にかかわらずスキップします。試行順、モデル設定、実行上限などが一致しない場合は再開を中止します。別の出力先を使った場合は同じ `--output` を指定してください。
+
+```bash
+uv run aws-rta benchmark \
+  --scenario alb-503 \
+  --models ergo,sonnet,opus \
+  --runs 5 \
+  --seed 42 \
+  --resume \
   --allow-change
 ```
 

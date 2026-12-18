@@ -2,6 +2,7 @@ import json
 import os
 import secrets
 import time
+from contextlib import contextmanager, nullcontext
 from pathlib import Path
 from typing import Annotated
 
@@ -23,7 +24,7 @@ from .benchmark import (
 from .config import load_models
 from .environment import CLIENT_CONFIG, Environment
 from .reports import charts, table
-from .scenarios import SCENARIOS
+from .scenarios import EXPECTED, SCENARIOS
 
 app = typer.Typer(no_args_is_help=True)
 infra_app = typer.Typer()
@@ -52,11 +53,11 @@ def scenarios_list():
 
 
 def load_stack():
-    account = os.environ.get("AWS_ACCOUNT_ID", "")
+    expected_account = os.environ.get("AWS_ACCOUNT_ID") or None
     region = os.environ.get("AWS_REGION", "ap-northeast-1")
     stack = os.environ.get("STACK_NAME", "AwsIncidentRta")
     session = boto3.Session()
-    env = Environment.load(session, account, region, stack)
+    env = Environment.load(session, expected_account, region, stack)
     return env, session
 
 
@@ -98,6 +99,30 @@ def infra_status():
     view.add_row("HTTP", str(status_code) if status_code else "unreachable", "GET /",
                  style="green" if status_code == 200 else "red")
     console.print(view)
+
+
+def show_probe(env):
+    typer.echo(f"GET {env.endpoint}")
+    status, body = env.probe()
+    if status is None:
+        typer.echo("HTTP 応答なし（接続失敗またはタイムアウト）")
+    elif status == 200:
+        typer.echo("HTTP 200")
+        if body == EXPECTED:
+            typer.echo(json.dumps(body, ensure_ascii=False))
+        else:
+            typer.echo("レスポンスが期待値と一致しません。")
+    else:
+        typer.echo(f"HTTP {status}")
+    return status, body == EXPECTED
+
+
+@infra_app.command("probe")
+def infra_probe():
+    """Send a GET request to the verified ALB endpoint."""
+    env, _ = load_stack()
+    if show_probe(env) != (200, True):
+        raise typer.Exit(1)
 
 
 def environment(scenario_name):
@@ -154,8 +179,36 @@ def format_cost(row):
     return "USD N/A"
 
 
+@contextmanager
+def benchmark_fault(scenario, label):
+    typer.echo(label)
+    started = False
+    try:
+        status, expected = show_probe(scenario.env)
+        if status == 200 and expected:
+            typer.confirm("ASG からターゲットグループを切り離して障害を投入しますか？",
+                          default=False, abort=True)
+            scenario.inject()
+            status, _ = show_probe(scenario.env)
+        if status != 503 or not scenario.existing_fault():
+            raise ManualFaultRequired("ASG の切り離しと HTTP 503 を確認できません。調査を開始せずに終了します。")
+        typer.echo("障害を確認しました。ASG はターゲットグループから切り離され、ALB は HTTP 503 を返しています。")
+        typer.confirm("説明を終えて AI の調査と計測を開始しますか？", default=False, abort=True)
+        started = True
+        yield
+        typer.echo("調査終了時の応答（リセット前）")
+        show_probe(scenario.env)
+    except BaseException as error:
+        if started or scenario.mutation_attempted:
+            typer.echo(f"{label} 中断: {error}", err=True)
+            scenario.reset()
+        raise
+    else:
+        scenario.reset()
+
+
 def execute(scenario_name, keys, runs, seed, shuffle, timeout, max_calls, max_tools,
-            config, output, allow_change, *, manual_fault=False):
+            config, output, allow_change, *, manual_fault=False, resume=False):
     require_permission(allow_change)
     models = load_models(config)
     requested = keys
@@ -175,22 +228,51 @@ def execute(scenario_name, keys, runs, seed, shuffle, timeout, max_calls, max_to
     results: list[dict] = []
     used_seed = secrets.randbits(32) if seed is None and shuffle else seed
 
-    def save(row):
-        row["schedule"] = {
-            "seed": used_seed, "shuffle": shuffle, "trial_index": len(results) + 1,
+    limits = {"timeout_seconds": timeout, "model_calls": max_calls, "tool_calls": max_tools}
+
+    def trial_settings(index):
+        return {
+            "seed": used_seed, "shuffle": shuffle, "trial_index": index,
             "model_aliases": keys, "repetitions": runs,
         }
-        row["limits"] = {"timeout_seconds": timeout, "model_calls": max_calls, "tool_calls": max_tools}
+
+    def save(row):
+        row["schedule"] = trial_settings(len(results) + 1)
+        row["limits"] = limits
         results.append(row)
         save_results(output, results)
 
     with environment_lock(env):
-        for key in schedule(keys, runs, used_seed, shuffle):
+        if resume:
+            try:
+                results = json.loads(output.read_text(encoding="utf-8"))
+                if not isinstance(results, list) or not results or len(results) > len(keys) * runs:
+                    raise ValueError
+                if seed is None:
+                    used_seed = results[0]["schedule"]["seed"]
+                order = schedule(keys, runs, used_seed, shuffle)
+                for i, row in enumerate(results, 1):
+                    key = next(order)
+                    if (row["schedule"] != trial_settings(i) or row["scenario"] != scenario_name
+                            or row["limits"] != limits or row["model"] != key
+                            or row["model_settings"] != models[key].model_dump()):
+                        raise ValueError
+            except (OSError, TypeError, ValueError, KeyError) as error:
+                raise typer.BadParameter(
+                    f"{output} の記録と実行条件を確認してください。再開できません。"
+                ) from error
+            typer.echo(f"保存済みの {len(results)} 試行をスキップします。")
+        completed = len(results)
+        for index, key in enumerate(schedule(keys, runs, used_seed, shuffle), 1):
+            if index <= completed:
+                continue
             model = models[key]
             trial_session = boto3.Session(profile_name=profile, region_name=model.region)
-            start = time.monotonic()
-            events: list[str] = []
-            with Live(console=console) as live:
+            label = f"試行 {index}/{len(keys) * runs}  {model.name}"
+            preparation = nullcontext() if manual_fault else benchmark_fault(scenario, label)
+            with preparation, Live(console=console) as live:
+                start = time.monotonic()
+                events: list[str] = []
                 def show(message, start=start, events=events, model=model):
                     elapsed = time.monotonic() - start
                     events.append(f"{elapsed:06.2f}  {escape(message)}")
@@ -201,7 +283,7 @@ def execute(scenario_name, keys, runs, seed, shuffle, timeout, max_calls, max_to
 
                 show("Preparing environment")
                 row = run_trial(key, model, scenario_name, scenario, trial_session, timeout,
-                                max_calls, max_tools, show, save, manual_fault=manual_fault)
+                                max_calls, max_tools, show, save, manual_fault=True)
                 recovery = row["recovery_time_seconds"]
                 recovery_label = f"{recovery:.2f} s" if recovery is not None else "N/A"
                 live.update(Panel(
@@ -236,13 +318,19 @@ def run(scenario: Annotated[str, typer.Option()], model: Annotated[str, typer.Op
 @app.command()
 def benchmark(scenario: Annotated[str, typer.Option()], models: Annotated[str, typer.Option()],
               allow_change: bool = False,
+              resume: bool = False,
               runs: Annotated[int, typer.Option(min=1)] = 1, seed: int | None = None,
               shuffle: bool = True, timeout: Annotated[float, typer.Option(min=1)] = 120,
               max_calls: Annotated[int, typer.Option(min=1)] = 20,
               max_tools: Annotated[int, typer.Option(min=1)] = 40,
               config: Path = DEFAULT_CONFIG, output: Path = DEFAULT_OUTPUT):
-    execute(scenario, [k.strip() for k in models.split(",")], runs, seed, shuffle, timeout,
-            max_calls, max_tools, config, output, allow_change)
+    """Confirm fault injection and investigation separately for each trial."""
+    try:
+        execute(scenario, [k.strip() for k in models.split(",")], runs, seed, shuffle, timeout,
+                max_calls, max_tools, config, output, allow_change, resume=resume)
+    except (ManualFaultRequired, TimeoutError) as error:
+        typer.echo(str(error), err=True)
+        raise typer.Exit(1) from error
 
 
 @app.command()
