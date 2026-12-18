@@ -39,7 +39,8 @@ PROJECT_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_CONFIG = PROJECT_ROOT / "config/models.yaml"
 if not DEFAULT_CONFIG.is_file():
     DEFAULT_CONFIG = Path("config/models.yaml")
-DEFAULT_OUTPUT = Path("results/benchmark.json")
+RESULTS_DIR = PROJECT_ROOT / "results"
+DEFAULT_OUTPUT = RESULTS_DIR / "benchmark.json"
 
 
 @models_app.command("list")
@@ -342,7 +343,7 @@ def web(
     max_calls: Annotated[int, typer.Option(min=1)] = 20,
     max_tools: Annotated[int, typer.Option(min=1)] = 40,
     config: Path = DEFAULT_CONFIG,
-    state_file: Path = Path("results/web-benchmark.json"),
+    state_file: Path = RESULTS_DIR / "web-benchmark.json",
     port: Annotated[int, typer.Option(min=1, max=65535)] = 8000,
 ):
     """ローカルブラウザでモデル別のベンチマークを並列実行する。"""
@@ -363,7 +364,7 @@ def web(
 
 @app.command()
 def report(input: Path = DEFAULT_OUTPUT, format: str = "table",
-           output: Path = Path("results/charts")):
+           output: Path = RESULTS_DIR / "charts"):
     runs = json.loads(input.read_text(encoding="utf-8"))
     if format == "table":
         console.print(table(runs))

@@ -77,7 +77,7 @@ class BenchmarkHandler(BaseHTTPRequestHandler):
         if not self._allowed_host() or self.headers.get_all("Origin") != [origin]:
             self._json(403, {"error": "この画面から操作してください。"})
             return
-        if self.path not in ("/api/start", "/api/resume"):
+        if self.path not in ("/api/start", "/api/resume", "/api/reset"):
             self._json(404, {"error": "ページが見つかりません。"})
             return
         try:
@@ -107,8 +107,10 @@ class BenchmarkHandler(BaseHTTPRequestHandler):
                     or not all(isinstance(key, str) for key in body["models"])):
                 raise ValueError("モデルの指定を確認してください。")
             self.server.benchmark.start(body["models"])
-        elif body == {}:
+        elif self.path == "/api/resume" and body == {}:
             self.server.benchmark.resume()
+        elif self.path == "/api/reset" and body == {}:
+            self.server.benchmark.reset()
         else:
             raise ValueError("実行条件は開始時の設定を使用します。")
 

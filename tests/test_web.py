@@ -60,6 +60,35 @@ def test_start_and_resume_preserve_job_and_serialize(tmp_path, settings, monkeyp
     assert restarted.snapshot()["job"]["id"] == job_id
 
 
+def test_reset_rejects_active_run_then_removes_saved_state(tmp_path, settings, monkeypatch):
+    path = tmp_path / "job.json"
+    gate = threading.Event()
+    monkeypatch.setattr(WebBenchmark, "_run", lambda self: gate.wait(5))
+    benchmark = WebBenchmark(settings, path)
+    benchmark.start(["a", "b"])
+    try:
+        with pytest.raises(BenchmarkConflict, match="実行中"):
+            benchmark.reset()
+        assert path.exists()
+    finally:
+        gate.set()
+        benchmark.stop()
+    benchmark.reset()
+    assert not path.exists()
+    assert benchmark.snapshot()["job"] is None
+    assert WebBenchmark(settings, path).snapshot()["job"] is None
+
+
+def test_reset_keeps_state_if_deletion_fails(tmp_path, settings, monkeypatch):
+    path = tmp_path / "job.json"
+    benchmark = WebBenchmark(settings, path)
+    benchmark.job = {"id": "saved"}
+    monkeypatch.setattr(type(path), "unlink", Mock(side_effect=OSError("failure")))
+    with pytest.raises(OSError):
+        benchmark.reset()
+    assert benchmark.job == {"id": "saved"}
+
+
 class FakeScenario:
     def __init__(self, stack):
         self.env = Environment(
@@ -225,10 +254,13 @@ def test_http_start_status_and_resume_use_only_configured_inputs():
     assert request(service, "/api/start", method="POST", origin=local,
                    content=b'{"models":["a","b"]}')[0] == 202
     assert request(service, "/api/resume", method="POST", origin=local, content=b"{}")[0] == 202
+    assert request(service, "/api/reset", method="POST", origin=local, content=b"{}")[0] == 202
+    assert request(service, "/api/reset", method="POST", origin=local, content=b'{"extra":1}')[0] == 400
     assert request(service, "/api/start", method="POST", origin=local,
                    content=b'{"models":["a","b"],"stack":"unconfigured"}')[0] == 400
     service.start.assert_called_once_with(["a", "b"])
     service.resume.assert_called_once_with()
+    service.reset.assert_called_once_with()
 
 
 def test_http_blocks_foreign_origin_and_forged_host():
@@ -262,6 +294,7 @@ def test_serves_comparison_ui_and_keeps_selectable_models(tmp_path, settings):
     assert status == 200
     assert b'data-testid="benchmark-start-button"' in body
     assert b'data-testid="benchmark-resume-button"' in body
+    assert b'data-testid="benchmark-reset-button"' in body
     assert b'id="lanes"' in body
     status, script = request(service, "/app.js")
     assert status == 200

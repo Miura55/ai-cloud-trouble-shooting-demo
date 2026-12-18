@@ -177,6 +177,14 @@ class WebBenchmark:
             self._update(status="running", error=None)
             self._launch()
 
+    def reset(self):
+        with self._mutex:
+            if self._active():
+                raise BenchmarkConflict("実行中は結果をリセットできません。")
+            self.path.unlink(missing_ok=True)
+            self.job = None
+            self._events.clear()
+
     def _update(self, key=None, result=None, **fields):
         with self._mutex:
             target = self.job if key is None else self.job["lanes"][key]

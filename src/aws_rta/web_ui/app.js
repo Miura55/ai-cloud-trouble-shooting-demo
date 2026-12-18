@@ -3,6 +3,7 @@ const configuration = byId("config");
 const modelChoices = byId("models");
 const start = byId("start");
 const resume = byId("resume");
+const reset = byId("reset");
 
 const labels = {
     waiting: "準備中",
@@ -38,6 +39,7 @@ function selectedModels() {
 function updateButtons() {
     start.disabled = !dashboardAvailable || sending || selectedModels().length < 2;
     resume.disabled = !dashboardAvailable || sending;
+    reset.disabled = !dashboardAvailable || sending || currentJob?.status === "running";
 }
 
 function renderConfiguration(models, runs) {
@@ -111,7 +113,11 @@ function renderJob(job) {
     configuration.hidden = Boolean(job && job.status !== "complete");
     byId("execution").hidden = !job;
     resume.hidden = job?.status !== "paused";
-    if (!job) return;
+    reset.hidden = !job;
+    if (!job) {
+        byId("counts").textContent = "";
+        return;
+    }
 
     const complete = job.status === "complete";
     const completed = job.lanes.reduce((total, lane) => total + lane.completed, 0);
@@ -175,4 +181,9 @@ async function action(path, payload) {
 modelChoices.addEventListener("change", updateButtons);
 start.addEventListener("click", () => action("/api/start", {models: selectedModels()}));
 resume.addEventListener("click", () => action("/api/resume", {}));
+reset.addEventListener("click", () => {
+    if (window.confirm("保存された結果と再開情報を削除します。AWS の検証環境は変更されません。よろしいですか？")) {
+        action("/api/reset", {});
+    }
+});
 poll();

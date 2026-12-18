@@ -41,7 +41,10 @@
         <section id="execution" aria-labelledby="run-title" hidden>
             <div class="section-head">
                 <h2 id="run-title" tabindex="-1">実行状況</h2>
-                <button id="resume" data-testid="benchmark-resume-button" type="button" hidden>未完了の試行を再開</button>
+                <div class="section-actions">
+                    <button id="resume" data-testid="benchmark-resume-button" type="button" hidden>未完了の試行を再開</button>
+                    <button id="reset" data-testid="benchmark-reset-button" type="button" hidden>結果をリセット</button>
+                </div>
             </div>
             <p id="job-error" class="alert" role="status" hidden></p>
             <div class="lanes" id="lanes"></div>
