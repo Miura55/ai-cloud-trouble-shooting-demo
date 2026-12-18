@@ -82,6 +82,25 @@ cd ..
 
 デプロイ資格情報とランタイム権限の分け方は [IAMと構成](docs/architecture.md) を参照してください。
 
+### ブラウザデモ用の3スタックをまとめてデプロイする
+
+CDKセットアップ済みの環境で、Node.js 24を使い、リポジトリのルートから次の1コマンドを実行します。
+
+```bash
+(cd infra && npx --yes aws-cdk@2.1151.0 deploy --all --profile "$AWS_PROFILE" -c benchmark=true)
+```
+
+`benchmark=true` を指定すると、Ergo、Sonnet、Opusにそれぞれ専用の検証スタックが作られます。デプロイ後、同じAWSプロファイルとリージョンでブラウザ版を起動します。
+
+```bash
+uv run --locked aws-rta web \
+  --stack ergo=AwsIncidentRtaErgo \
+  --stack sonnet=AwsIncidentRtaSonnet \
+  --stack opus=AwsIncidentRtaOpus
+```
+
+`http://127.0.0.1:8000` を開きます。前回と同じスタック名で中断した実行を引き継ぐ場合は、起動時に前回の状態ファイルを `--state-file` で指定し、画面で再開します。
+
 ## 障害シナリオと比較
 
 ### インフラの状態を一覧で確認する
