@@ -2,6 +2,16 @@
 
 同じALB 503障害をAmazon Ergo、Claude Sonnet 4.6、Claude Opus 4.6に提示し、復旧時間、成功率、推論料金を比較するLT向けベンチマークです。
 
+## 検証環境の AWS 構成
+
+[![利用者から ALB を経由して EC2 に届く HTTP 通信と、Auto Scaling グループによるターゲット登録](docs/aws-architecture.png)](docs/aws-architecture.png)
+
+**青い実線**は HTTP リクエストの経路、**赤い破線**は Auto Scaling グループ（ASG）とターゲットグループ（TG）の紐付けです。デモではこの紐付けを解除します。TG が空になると、EC2 が稼働中でも ALB は HTTP 503 を返します。
+
+[障害と復旧の仕組み・必要な IAM 権限](docs/architecture.md)
+
+## ベンチマークの実行フロー
+
 ```mermaid
 flowchart TD
     CLI[ローカル CLI] --> Runner[比較ランナー]
@@ -264,11 +274,33 @@ ALLOW_INTEGRATION_CHANGE=1 uv run pytest tests/test_integration.py -m integratio
 
 インフラ費用には稼働中のALB、LCU、EC2、EBS、パブリックIPv4アドレス、転送量などが含まれます。構成・リージョン・稼働時間を [AWS Pricing Calculator](https://calculator.aws/) に入力して見積もり、実費は請求管理画面で確認します。ベンチマークに出る推論料金はトークン使用量から計算した推定額です。
 
+ベンチマークや統合テストを終了し、デプロイ時と同じ `AWS_PROFILE` と `AWS_REGION` を設定します。リポジトリのルートから、構築方法に対応するコマンドを実行してください。CDK が確認を求めたら、削除対象を確認して `y` を入力します。
+
+### ブラウザデモ用のベンチマーク3スタックをまとめて削除する
+
+デプロイ時と同じ **`-c benchmark=true`** を指定します。`--all` は CDK アプリが今回生成するスタックすべてを対象にします。`-c benchmark=true` を省くと、通常の単一スタックが対象になります。
+
 ```bash
-cd infra
-cdk destroy --profile "$AWS_PROFILE"
-cd ..
+(cd infra && npx --yes aws-cdk@2.1151.0 destroy --all -c benchmark=true --profile "$AWS_PROFILE")
 ```
+
+確認画面の削除対象が次の3つであることを確認してください。
+
+- `AwsIncidentRtaErgo`
+- `AwsIncidentRtaSonnet`
+- `AwsIncidentRtaOpus`
+
+### 通常の単一スタックを削除する
+
+通常のデプロイで作成した `AwsIncidentRta` も削除する場合は、次のコマンドを別途実行します。`STACK_NAME` を変更していた場合はデプロイ時と同じ値を設定してください。
+
+```bash
+(cd infra && cdk destroy --profile "$AWS_PROFILE")
+```
+
+### 削除結果を確認する
+
+CloudFormation コンソールで対象リージョンの「削除済み」スタックを表示し、削除した各スタックが `DELETE_COMPLETE` になったことを確認します。どちらの手順でも `CDKToolkit` とローカルの測定結果は残ります。
 
 ## 拡張
 
