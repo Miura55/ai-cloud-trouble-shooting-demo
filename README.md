@@ -2,6 +2,16 @@
 
 同じALB 503障害をAmazon Ergo、Claude Sonnet 4.6、Claude Opus 4.6に提示し、復旧時間、成功率、推論料金を比較するLT向けベンチマークです。
 
+## 検証環境の AWS 構成
+
+[![利用者から ALB を経由して EC2 に届く HTTP 通信と、Auto Scaling グループによるターゲット登録](docs/aws-architecture.png)](docs/aws-architecture.png)
+
+**青い実線**は HTTP リクエストの経路、**赤い破線**は Auto Scaling グループ（ASG）とターゲットグループ（TG）の紐付けです。デモではこの紐付けを解除します。TG が空になると、EC2 が稼働中でも ALB は HTTP 503 を返します。
+
+[障害と復旧の仕組み・必要な IAM 権限](docs/architecture.md)
+
+## ベンチマークの実行フロー
+
 ```mermaid
 flowchart TD
     CLI[ローカル CLI] --> Runner[比較ランナー]
